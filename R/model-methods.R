@@ -45,6 +45,18 @@
   stage = "groups",
   group = NULL
 ) {
+  if (inherits(object, "sfabiecross") && equation == "bound") {
+    if (!object$estimatedBound) {
+      stop("A fixed numeric bound has no fitted equation.", call. = FALSE)
+    }
+    return(list(
+      formula = object$boundDesign$formula,
+      trained = object$boundDesign$info$terms,
+      data = object$modelData,
+      info = object$boundDesign$info,
+      field = "Qvar"
+    ))
+  }
   if (inherits(object, "sfametacross")) {
     return(.sfa_equation(
       .sfa_meta_stage(object, stage, group),
@@ -189,10 +201,12 @@
 #'   Switching equations use 1 or 0.
 #' @param stage Metafrontier fitted stage, `"groups"` or `"meta"`.
 #' @param group One observed group label, required for the group stage.
-#' @param formula. Optional updated frontier formula for `update()`.
+#' @param formula.
+#' Optional updated frontier formula for `update()`.
 #' @param evaluate Return the refitted model when `TRUE`;
 #'   `FALSE` returns a refit call.
-#' @param ... For `update()`, named fitting arguments to replace.
+#' @param ...
+#' For `update()`, named fitting arguments to replace.
 #'   Other accessors reject unused arguments.
 #' @details
 #' `model.frame()` returns evaluated variables for the selected equation,
@@ -747,7 +761,8 @@ update.sfametacross <- function(object, formula., ..., evaluate = TRUE) {
     "thet",
     "sfhet",
     "udist",
-    "scaling"
+    "scaling",
+    "bound"
   )
   if (!is.null(modifier)) {
     field <- if (inherits(object, "sfaselectioncross")) {
@@ -784,8 +799,10 @@ update.sfametacross <- function(object, formula., ..., evaluate = TRUE) {
   if (is.null(changes$printInfo)) {
     changes$printInfo <- .sfa_refit_spec(object)$args$printInfo %||% FALSE
   }
-  if (is.null(changes$control$warn_nonconvergence) &&
-      is.null(changes$warn_nonconvergence)) {
+  if (
+    is.null(changes$control$warn_nonconvergence) &&
+      is.null(changes$warn_nonconvergence)
+  ) {
     changes$control$warn_nonconvergence <-
       .sfa_refit_spec(object)$args$control$warn_nonconvergence %||% TRUE
   }

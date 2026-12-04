@@ -12,6 +12,7 @@
 #           -Endogeneity Correction Stochastic Frontier Analysis
 #           -Metafrontier Stochastic Frontier Analysis
 #           -Bootstrap Inference for Stochastic Frontier Analysis
+#           -Bounded inefficiency Stochastic Frontier Analysis
 # Data: Cross sectional data & Pooled data
 #-------------------------------------------------------------------------------
 
@@ -363,4 +364,22 @@ vcov.sfabootstrap <- function(object, ..., source = c("bootstrap", "default")) {
     z
   }
   take(keys)
+}
+
+# vcov matrix for sfabiecross ----------
+#' @rdname vcov
+#' @section Bounded inefficiency:
+#' Bounded fits return the full joint covariance of parent and bound
+#' coefficients.
+#' Their `extraPar` scale combinations are not defined.
+#' @export
+vcov.sfabiecross <- function(object, extraPar = FALSE, ...) {
+  .sfa_logical(extraPar, "extraPar")
+  if (extraPar) {
+    stop(
+      "Extra unbounded-family scale summaries do not apply to bounded moments.",
+      call. = FALSE
+    )
+  }
+  object$invHessian
 }

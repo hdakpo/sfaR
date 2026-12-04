@@ -227,6 +227,9 @@
 
 # Return fitted coefficients with consistent reporting names ----------
 .sfa_report_coef <- function(object, views = NULL) {
+    if (inherits(object, "sfabiecross")) {
+        return(object$mlParam)
+    }
     p <- object$mlParam
     if (.sfa_report_kind(object) == "cross") {
         if (is.null(views) && !is.null(names(p))) {
@@ -629,8 +632,11 @@
         count <- info$n_nodes %||% length(info$logt %||% info$de$log_x)
         out <- paste0(out, "; nodes=", count)
         if (!is.null(info$deAdaptive)) {
-            out <- paste0(out, "; grid=",
-                          if (info$deAdaptive) "automatic" else "fixed")
+            out <- paste0(
+                out,
+                "; grid=",
+                if (info$deAdaptive) "automatic" else "fixed"
+            )
         }
         if (!is.null(info$requested_nodes) && info$requested_nodes != count) {
             out <- paste0(out, "; requested=", info$requested_nodes)

@@ -1,3 +1,21 @@
+################################################################################
+#
+# R functions for the sfaR package
+#
+################################################################################
+
+#-------------------------------------------------------------------------------
+# Control options for numerical optimization of stochastic frontier models
+# Models:   -Cross sectional & Pooled data Stochastic Frontier Analysis
+#           -Finite Mixtures of Stochastic Frontiers
+#           -Sample selection correction for Stochastic Frontier Model
+#           -Endogeneity Correction Stochastic Frontier Analysis
+#           -Metafrontier Stochastic Frontier Analysis
+#           -Bootstrapped inference for Stochastic Frontier Analysis
+#           -Bounded inefficiency Stochastic Frontier Analysis
+# Data: Cross sectional data & Pooled data
+#-------------------------------------------------------------------------------
+
 #' Numerical estimation controls for stochastic frontier models
 #'
 #' Main frontier fitters accept `control = list()` for numerical tuning.

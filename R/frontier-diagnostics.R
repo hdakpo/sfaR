@@ -5,20 +5,21 @@
 ################################################################################
 
 # Likelihood-ratio comparisons ----------
-
 #' Likelihood-ratio tests for single stochastic frontiers
 #'
 #' Compare a fitted frontier with its Gaussian no-inefficiency limit, or compare
 #' a restricted frontier with a larger, nested specification.
-#' All nineteen inefficiency families support the Gaussian-null bootstrap.
+#' All nineteen families support the Gaussian-null comparison, subject to the
+#' parameter-domain and numerical checks below.
 #'
 #' @param object A fitted ordinary \code{\link{sfacross}} model.
 #' @param alternative A larger nested sfacross fit, or `NULL` to test for no
 #'   inefficiency.
 #'   When supplied, `object` is the restricted model.
 #' @param calibration `"auto"`, `"bootstrap"`, `"chisq"`, or `"none"`.
-#'   Auto uses the null parametric bootstrap for no inefficiency and chi-squared
-#'   calibration for supported regular nested restrictions.
+#'   Auto uses chi-squared calibration for regular finite restrictions.
+#'   It uses a restricted-null parametric bootstrap for no inefficiency,
+#'   registered singular embeddings and embedded nulls on optimizer bounds.
 #'   No universal chi-squared mixture is assigned across the nineteen families.
 #' @param B Number of null bootstrap replications, default 199.
 #'   Use at least 999 for a final analysis and inspect Monte Carlo uncertainty.
@@ -30,7 +31,8 @@
 #'   Choose a progressr handler to display a progress bar.
 #' @param refitControl Named numerical sfacross controls, such as `method`,
 #'   `optimSequence`, `itermax`, `gradtol`, `intRule`, or `Nodes`.
-#'   Equations, distributions, weights and orientation cannot be changed here.
+#'   Equations, distributions, parameter bounds, weights and orientation cannot
+#'   be changed here.
 #' @param checkAccuracy Compare numerical densities with a finer deterministic
 #'   quadrature at the final estimates, default `TRUE`.
 #' @param accuracyTol Positive absolute tolerance for both the largest
@@ -49,12 +51,17 @@
 #' They do not account for earlier selection of the distribution or regressors.
 #'
 #' With one fit, the null retains the frontier and noise equations.
-#' Constant noise gives OLS coefficients and the maximum-likelihood variance,
+#' With no coefficient bounds, constant noise gives OLS coefficients and the
+#' maximum-likelihood variance,
 #' rather than the residual-degrees-of-freedom estimate.
 #' Heteroscedastic noise is estimated by Gaussian ML with the original `vhet`.
+#' The Gaussian null retains declared frontier and noise coefficient bounds.
+#' Its convergence check uses the feasible projected score when bounds bind.
 #' The model must admit zero inefficiency in its closure.
 #' This implementation checks for a constant in the scale design, or the
 #' location design for lognormal inefficiency.
+#' The corresponding constant shift must be unbounded toward zero inefficiency.
+#' Normal location parameters must also admit zero for the checked closure.
 #' Zero inefficiency is generally a boundary with unidentified nuisance
 #' parameters, so ordinary degrees-of-freedom subtraction is inappropriate.
 #' Bootstrap samples come from this restricted Gaussian model.
@@ -62,19 +69,96 @@
 #' The Gaussian limit is included explicitly as a candidate in the alternative
 #' closure, permitting an LR statistic of zero without requiring an invertible
 #' interior frontier Hessian.
-#' Weak Gaussian-boundary refits receive an additional Newton polishing stage,
+#' Weak Gaussian-boundary refits receive an additional polishing stage,
 #' with both attempts recorded.
+#' Bounded fits retain their constraints in an nlminb retry;
+#' unbounded fits use a Newton stage.
 #' Material optimization failures remain failed jobs.
 #'
-#' With two fits, supported restrictions are nested design spaces within the
-#' same family and scaling specification, or half-normal within ordinary
-#' truncated-normal.
-#' Other cross-family restrictions need an explicit parameter mapping and are
-#' rejected, even when the distribution labels suggest a special case.
-#' Chi-squared calibration assumes correct specification, identification and
-#' regular interior estimates.
-#' Null bootstrap calibration is also available for these supported pairs.
-#' It simulates from the restricted fit and refits both models.
+#' With two fits, the shared registry supports finite embeddings between
+#' distributions, as listed by \code{\link{nestingSFA}}, and nested equations
+#' within one distribution and scaling specification.
+#' Scale transformations and restrictions on location, shape and scaling
+#' parameters are applied on the package's native estimation coordinates.
+#' Predictor-space containment, full restricted-model embedding rank, local
+#' feasibility within the recorded optimizer and kernel bounds, and the exact
+#' embedded observation likelihood are checked before a test is reported.
+#' A finite fitted point is not sufficient when the declared likelihood domain
+#' permits an unbounded zero-noise singularity.
+#' Gamma shapes below one, Weibull shapes below one, Nakagami shapes below
+#' one-half, generalized-gamma `d` below one and beta-exponential `a` below one
+#' give singular prior densities at zero.
+#' With a free frontier intercept, a vanishing noise variance can then make
+#' the unrestricted likelihood unbounded at a support observation.
+#' These domains require a declared positive noise-variance floor, unless
+#' recorded shape bounds exclude the singular endpoint behavior.
+#' Lognormal and GB2 comparisons conservatively require the positive-noise
+#' condition because of additional joint scale/shape collapse directions.
+#' For heterogeneous noise, the full coefficient box must give a finite lower
+#' bound for every retained log-variance predictor.
+#' A noise bound is never added silently.
+#' Declare it in each model's bounded optimizer stages, using the corresponding
+#' native coefficient positions.
+#' Results retain finite local criteria but withhold inference when this
+#' sufficient domain check fails, including for a one-fit Gaussian-null test.
+#' `domainChecks` explains the condition.
+#' These guards do not establish global uniqueness or rule out every possible
+#' degeneracy in an arbitrary model specification.
+#'
+#' Numeric bounds must admit the embedded null;
+#' theoretical family nesting does not override those bounds.
+#' No mapped coefficient is silently clipped to make it feasible.
+#' If the initial embedded density check fails numerically, the comparison
+#' retries numerical fits by DE with the mapped null as a full-model start.
+#' An explicitly requested non-DE rule is preserved and instead gives an error.
+#' The original full-model parameters remain an additional search start, and
+#' `integrationFallback` records the changed rules and refitting conditions.
+#' Any reported LR then concerns the returned reference fits.
+#' A failed retry still prevents the comparison.
+#' Requested final accuracy checks allow up to two quadrature refits.
+#' Gaussian orders are doubled, while DE halves its spacing and extends the
+#' window.
+#' The ordinary optimizer then refits that explicitly finer DE likelihood.
+#' These attempts are stored in `accuracyRefits`.
+#' A remaining accuracy failure still withholds inference.
+#'
+#' Chi-squared calibration requires regular interior estimates and a regular
+#' embedded null under correct specification and identification.
+#' The parameter-count difference is used only after the embedding rank check.
+#' Half-normal within folded-normal is singular at zero location.
+#' Exponential within beta-exponential is also singular because the beta rate
+#' shape and scale confound under `a = 1`.
+#' These pairs use bootstrap by default and reject `calibration = "chisq"`.
+#' They retain a nominal parameter-count difference as metadata, without
+#' labeling it as chi-squared degrees of freedom.
+#'
+#' Bootstrap samples come from the fitted restricted model.
+#' Both models are re-estimated on each sample, and the exact null mapping is
+#' rebuilt for its newly fitted parameters.
+#' The larger model is fitted from its saved and embedded null starts.
+#' Singular cases add displaced folded-location or beta-shape profiles to
+#' search beyond flat native null coordinates.
+#' Starts, captured conditions, selected attempts and failures are retained.
+#' A higher unverified criterion prevents a lower verified fit from supplying
+#' a p-value.
+#' Regular restricted-model checks remain required for the observed sample.
+#' Bootstrap refits may attain declared constraints when their feasible score
+#' and curvature checks pass.
+#' A stationary, feasible fit whose backend failed receives one recorded
+#' restart, with an objective tolerance no tighter than \eqn{10^{-10}}.
+#' Score and curvature tolerances remain unchanged.
+#' At a registered singular alternative, finite feasible stationary fits do not
+#' need an invertible full native Hessian for this bootstrap LR calculation.
+#' This relaxation does not apply to chi-squared inference or to arbitrary
+#' unrelated optimizer failures.
+#' The bootstrap depends on the specified null, the fitted numerical domains
+#' and successful optimization;
+#' it is not a universal correction for nonidentification or misspecification.
+#'
+#' Recognized distribution limits are reported separately by `nestingSFA()`.
+#' They are rejected as two-fit LR comparisons because an infinite parameter
+#' cannot be embedded exactly in the current finite numerical model.
+#' A shared fixed-shape intersection also does not establish family nesting.
 #'
 #' Stored data and trained transformation bases are used for refitting.
 #' Initialization and optimizer output are captured in job records.
@@ -89,13 +173,18 @@
 #' @return An object inheriting `sfaDiagnostic` and `htest`, with the statistic,
 #' p-value, reference distribution, reasons for unavailable inference, reference
 #' fits, accuracy records and any bootstrap job diagnostics.
+#' Two-fit results also contain `nesting`, including the mapping Jacobian,
+#' rank, nominal restrictions, null geometry, density check and calibration,
+#' and the larger model's attempted starts.
 #' A computable statistic is retained when a p-value is unavailable.
+#'
 #' @references
 #' Coelli, T.J. (1995). Estimators and hypothesis tests for a stochastic
 #' frontier function: A Monte Carlo analysis.
 #' \emph{Journal of Productivity Analysis}, \bold{6}, 247--268.
 #'
-#' @seealso \code{\link{resettestSFA}}, \code{\link{vuongtestSFA}},
+#' @seealso \code{\link{nestingSFA}}, \code{\link{resettestSFA}},
+#'   \code{\link{vuongtestSFA}},
 #'   \code{\link{influence.sfacross}}
 #' @examples
 #' \dontrun{
@@ -126,18 +215,35 @@ lrtestSFA <- function(
   control <- .sfa_diag_control(refitControl)
   B <- .sfa_number(B, "B", 1, integer = TRUE)
   minSuccess <- .sfa_number(minSuccess, "minSuccess", 0, 1, strict = TRUE)
+  accuracyTol <- .sfa_number(accuracyTol, "accuracyTol", 0, strict = TRUE)
+  .sfa_logical(checkAccuracy, "checkAccuracy")
   .sfa_logical(parallel, "parallel")
   .sfa_logical(progress, "progress")
-  a <- .sfa_diag_prepare(object, control)
-  zero <- is.null(alternative)
-  if (!zero) {
+  if (!is.null(alternative)) {
     .sfa_diag_pair(object, alternative)
   }
-  b <- if (zero) a else .sfa_diag_prepare(alternative, control)
-  if (calibration == "auto") {
-    calibration <- if (zero) "bootstrap" else "chisq"
+  a <- .sfa_diag_prepare(object, control)
+  if (!is.null(alternative)) {
+    b <- .sfa_diag_prepare(alternative, control)
+    return(.sfa_nest_lr(
+      a,
+      b,
+      calibration,
+      B,
+      seed,
+      parallel,
+      progress,
+      control,
+      checkAccuracy,
+      accuracyTol,
+      minSuccess
+    ))
   }
-  if (zero && calibration == "chisq") {
+  b <- a
+  if (calibration == "auto") {
+    calibration <- "bootstrap"
+  }
+  if (calibration == "chisq") {
     stop(
       paste0(
         "No-inefficiency tests require boundary calibration; ",
@@ -146,128 +252,64 @@ lrtestSFA <- function(
       call. = FALSE
     )
   }
-  if (zero && !.sfa_diag_zero_closure(b)) {
+  if (!.sfa_diag_zero_closure(b)) {
     stop(
       "The checked specification does not admit the Gaussian limit.",
       call. = FALSE
     )
   }
-  if (!zero && (!.sfa_diag_nested(a, b) || b$nParm <= a$nParm)) {
-    stop(
-      "Supply a supported restricted model followed by a larger nested fit.",
-      call. = FALSE
-    )
-  }
-  null <- if (zero) .sfa_diag_gaussian(a) else a
-  ell0 <- if (zero) null$logLik else a$mlLoglik
-  raw <- 2 * (b$mlLoglik - ell0)
-  statistic <- if (zero) {
-    max(0, raw)
-  } else if (raw >= -accuracyTol) {
-    max(0, raw)
-  } else {
-    raw
-  }
+  null <- .sfa_diag_gaussian(a)
+  raw <- 2 * (b$mlLoglik - null$logLik)
+  statistic <- max(0, raw)
   accuracy <- list(
     alternative = .sfa_diag_accuracy(b, checkAccuracy, accuracyTol)
   )
-  if (!zero) {
-    accuracy$restricted <- .sfa_diag_accuracy(a, checkAccuracy, accuracyTol)
-  }
-  reasons <- if (zero) {
-    c(
-      if (!null$success) "The Gaussian null did not converge.",
-      if (!.sfa_diag_boundary_ok(b, null, accuracyTol)) {
-        "The alternative did not pass the boundary-aware convergence check."
-      }
-    )
-  } else {
-    c(.sfa_diag_reasons(a), .sfa_diag_reasons(b))
-  }
-  if (!zero && raw < -accuracyTol) {
-    reasons <- c(reasons, "The larger model has a materially lower likelihood.")
-  }
-  if (any(!vapply(accuracy, function(z) isTRUE(z$passed), logical(1)))) {
+  domain <- .sfa_nest_domain(b)
+  reasons <- c(
+    domain$reasons,
+    if (!null$success) "The Gaussian null did not converge.",
+    if (!.sfa_diag_boundary_ok(b, null, accuracyTol)) {
+      "The alternative did not pass the boundary-aware convergence check."
+    }
+  )
+  if (!accuracy$alternative$passed) {
     reasons <- c(
       reasons,
       "Final diagnostic quadrature sensitivity is too large."
     )
   }
-  df <- if (zero) NA_integer_ else b$nParm - a$nParm
   p <- NA_real_
   boot <- NULL
-  if (!length(reasons) && calibration == "chisq") {
-    p <- stats::pchisq(statistic, df, lower.tail = FALSE)
-  }
   if (!length(reasons) && calibration == "bootstrap") {
     worker <- function(i) {
       .sfa_diag_capture({
-        data <- if (zero) {
-          d <- a$modelData
-          d$.sfa_boot_response <- stats::rnorm(nrow(d), null$mean, null$sd)
-          d
-        } else {
-          .sfa_parametric_data(a)
-        }
-        restricted <- if (zero) NULL else .sfa_diag_refit(a, data, control)
-        trial <- if (zero) {
-          .sfa_diag_zero_fit(b, data, control, accuracyTol)
-        } else {
-          NULL
-        }
-        full <- if (zero) trial$fit else .sfa_diag_refit(b, data, control)
-        g <- if (zero) trial$null else NULL
-        if (zero) {
-          if (!g$success || !.sfa_diag_boundary_ok(full, g, accuracyTol)) {
-            .sfa_diag_failure(
-              "A simulated Gaussian/frontier comparison did not converge.",
-              convergence = full$convergenceDiagnostics,
-              null = g,
-              attempts = trial$attempts
-            )
-          }
-          value <- max(0, 2 * (full$mlLoglik - g$logLik))
-        } else {
-          if (
-            length(c(.sfa_diag_reasons(restricted), .sfa_diag_reasons(full)))
-          ) {
-            .sfa_diag_failure(
-              "A simulated restricted/full comparison did not converge.",
-              restricted = restricted$convergenceDiagnostics,
-              full = full$convergenceDiagnostics,
-              notes = attr(full, "diagnosticRefit")
-            )
-          }
-          value <- 2 * (full$mlLoglik - restricted$mlLoglik)
-          if (value < -accuracyTol) {
-            stop("The simulated larger model has a lower likelihood.")
-          }
-          value <- max(0, value)
+        data <- a$modelData
+        data$.sfa_boot_response <- stats::rnorm(nrow(data), null$mean, null$sd)
+        trial <- .sfa_diag_zero_fit(b, data, control, accuracyTol)
+        full <- trial$fit
+        g <- trial$null
+        if (!g$success || !.sfa_diag_boundary_ok(full, g, accuracyTol)) {
+          .sfa_diag_failure(
+            "A simulated Gaussian/frontier comparison did not converge.",
+            convergence = full$convergenceDiagnostics,
+            null = g,
+            attempts = trial$attempts
+          )
         }
         checked <- .sfa_diag_accuracy(full, checkAccuracy, accuracyTol)
-        checked0 <- if (zero) {
-          list(passed = TRUE)
-        } else {
-          .sfa_diag_accuracy(restricted, checkAccuracy, accuracyTol)
-        }
-        if (!checked$passed || !checked0$passed) {
+        if (!checked$passed) {
           .sfa_diag_failure(
             "A simulated comparison failed its final accuracy check.",
-            restricted = checked0,
             full = checked
           )
         }
         list(
-          statistic = value,
+          statistic = max(0, 2 * (full$mlLoglik - g$logLik)),
           convergence = full$convergenceDiagnostics,
-          restrictedConvergence = if (zero) {
-            g$success
-          } else {
-            restricted$convergenceDiagnostics
-          },
-          accuracy = list(full = checked, restricted = checked0),
+          restrictedConvergence = g$success,
+          accuracy = list(full = checked, restricted = list(passed = TRUE)),
           notes = attr(full, "diagnosticRefit"),
-          attempts = if (zero) trial$attempts else NULL
+          attempts = trial$attempts
         )
       })
     }
@@ -275,7 +317,6 @@ lrtestSFA <- function(
       list(
         a = a,
         b = b,
-        zero = zero,
         null = null,
         control = control,
         accuracyTol = accuracyTol,
@@ -293,25 +334,31 @@ lrtestSFA <- function(
       )
     }
   }
+  reported <- if (domain$passed) {
+    c(LR = statistic)
+  } else {
+    c(`2*Delta logLik` = raw)
+  }
   .sfa_diag_result(
-    c(LR = statistic),
+    reported,
     p,
-    if (zero) "LR test of no inefficiency" else "Nested frontier LR test",
-    paste(a$udist, if (!zero) paste("versus", b$udist)),
-    if (!zero) c(df = df) else NULL,
-    reasons,
+    "LR test of no inefficiency",
+    a$udist,
+    reasons = reasons,
     calibration = calibration,
     bootstrap = boot,
     accuracy = accuracy,
+    domainChecks = list(alternative = domain),
     rawStatistic = raw,
-    boundaryCandidate = zero && raw <= 0,
-    reference = if (zero) null$method else "Restricted frontier likelihood",
-    fits = list(restricted = if (zero) null else a, alternative = b)
+    boundaryCandidate = raw <= 0,
+    reference = null$method,
+    fits = list(restricted = null, alternative = b)
   )
 }
 
 #' @rdname lrtestSFA
-#' @param ... For the lmtest method, at most one larger nested sfacross fit.
+#' @param ...
+#' For the lmtest method, at most one larger nested sfacross fit.
 #'   Other arguments must be named.
 #' @exportS3Method lmtest::lrtest
 lrtest.sfacross <- function(
@@ -379,7 +426,8 @@ lrtest.sfacross <- function(
 #' powers, reference fits, captured refitting messages and accuracy records.
 #' Bootstrap results retain every replication, including failures.
 #' @references
-#' Ramsey, J.B. (1969). Tests for specification errors in classical linear
+#' Ramsey, J.B. (1969).
+#' Tests for specification errors in classical linear
 #' least-squares regression analysis.
 #' \emph{Journal of the Royal Statistical Society, Series B},
 #' \bold{31}, 350--371.
@@ -555,7 +603,10 @@ resettestSFA <- function(
 #' Positive values favor `object` and negative values favor `alternative`.
 #' Two-sided and directional normal-reference p-values are returned.
 #' A failed distinguishability gate leaves the directional p-values unavailable.
-#' Known nested design specifications are directed to `lrtestSFA()` instead.
+#' Recognized nesting relationships use the same registry as `lrtestSFA()`.
+#' Their directional normal p-values are withheld.
+#' Finite supported mappings are directed to the LR interface.
+#' Limiting relationships still require their own boundary theory.
 #' Related families are flagged because different labels do not imply disjoint
 #' density classes.
 #' Unknown overlap is handled by the distinguishability gate, conditional on
@@ -574,12 +625,14 @@ resettestSFA <- function(
 #' distinguishability result, eigenvalues, log-density differences, correction,
 #' reference fits and availability reasons.
 #' @references
-#' Vuong, Q.H. (1989). Likelihood ratio tests for model selection and
+#' Vuong, Q.H. (1989).
+#' Likelihood ratio tests for model selection and
 #' non-nested hypotheses.
 #' \emph{Econometrica}, \bold{57}, 307--333.
 #' \doi{10.2307/1912557}.
 #'
-#' Lai, H.P. and Huang, C.J. (2010). Likelihood ratio tests for model selection
+#' Lai, H.P. and Huang, C.J. (2010).
+#' Likelihood ratio tests for model selection
 #' of stochastic frontier models.
 #' \emph{Journal of Productivity Analysis}, \bold{34}, 3--13.
 #' \doi{10.1007/s11123-009-0160-8}.
@@ -619,7 +672,12 @@ vuongtestSFA <- function(
   a <- .sfa_diag_prepare(object, control)
   b <- .sfa_diag_prepare(alternative, control)
   relationship <- .sfa_diag_relationship(a, b)
-  reasons <- c(.sfa_diag_reasons(a), .sfa_diag_reasons(b))
+  domains <- list(first = .sfa_nest_domain(a), second = .sfa_nest_domain(b))
+  reasons <- c(
+    .sfa_diag_reasons(a),
+    .sfa_diag_reasons(b),
+    unlist(lapply(domains, function(x) x$reasons))
+  )
   accuracy <- list(
     first = .sfa_diag_accuracy(a, checkAccuracy, accuracyTol),
     second = .sfa_diag_accuracy(b, checkAccuracy, accuracyTol)
@@ -700,6 +758,15 @@ vuongtestSFA <- function(
       )
     )
   }
+  if (relationship == "limiting_relation") {
+    reasons <- c(
+      reasons,
+      paste0(
+        "A limiting distribution relationship is registered; ",
+        "no directional normal comparison is supplied for this boundary case."
+      )
+    )
+  }
   if (!is.finite(z)) {
     reasons <- c(
       reasons,
@@ -720,6 +787,7 @@ vuongtestSFA <- function(
     reasons = reasons,
     distinguishability = distinguish,
     eigenvalueSquares = weights,
+    domainChecks = domains,
     directional = directional,
     correction = correction,
     penalty = penalty,
@@ -752,7 +820,8 @@ vuongtestSFA <- function(
 #' @param cases Retained-row positions to delete, or `NULL` for every row.
 #'   Rows not requested receive unavailable distances, not zero.
 #' @inheritParams lrtestSFA
-#' @param ... Unused arguments are rejected.
+#' @param ...
+#' Unused arguments are rejected.
 #' @details
 #' For structural-frontier predictions, the pseudo-Cook distance is
 #' \deqn{D_i=\frac{\sum_j(\widehat f_j-\widehat f_{j(-i)})^2}
@@ -1014,6 +1083,32 @@ cooks.distance.sfacross <- function(
 #' @export
 print.sfaDiagnostic <- function(x, ...) {
   utils::getS3method("print", "htest")(x, ...)
+  if (!is.null(x$calibration)) {
+    label <- switch(
+      x$calibration,
+      chisq = "chi-squared",
+      bootstrap = "restricted-null parametric bootstrap",
+      none = "not requested",
+      x$calibration
+    )
+    cat("Calibration:", label, "\n")
+  }
+  if (!is.null(x$nesting)) {
+    geometry <- switch(
+      x$nesting$nullGeometry,
+      optimizer_boundary = "on an optimizer bound",
+      x$nesting$nullGeometry
+    )
+    cat("Restriction:", x$nesting$restriction, "\n")
+    cat("Null geometry:", geometry, "\n")
+  }
+  if (!is.null(x$integrationFallback)) {
+    cat(
+      "Integration retry:",
+      paste(x$integrationFallback$referenceRules, collapse = " / "),
+      "\n"
+    )
+  }
   if (!is.null(x$distinguishability)) {
     d <- x$distinguishability
     cat("Distinguishability p-value:", format.pval(d$p.value), "\n")

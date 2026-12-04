@@ -98,8 +98,10 @@
   env <- environment(form) %||% parent.frame()
   args <- list()
   cl <- as.list(object$call)[-1L]
-  accepted <- union(names(formals(get(fun, mode = "function"))),
-    setdiff(names(.sfa_control_defaults(.sfa_control_model(fun))), "seed"))
+  accepted <- union(
+    names(formals(get(fun, mode = "function"))),
+    setdiff(names(.sfa_control_defaults(.sfa_control_model(fun))), "seed")
+  )
   for (n in intersect(names(cl), accepted)) {
     if (
       n %in%
@@ -310,6 +312,25 @@
       object$selectionTerms
     )
   }
+  if (inherits(object, "sfabiecross")) {
+    args$bound <- if (object$estimatedBound) {
+      .sfa_freeze_formula(
+        stats::formula(object$boundDesign$formula, lhs = 0, rhs = 1),
+        object$boundDesign$info$terms
+      )
+    } else {
+      if (!is.null(changes$bound)) {
+        changes$bound
+      } else {
+        data$.sfa_bie_bound %||%
+          if (length(object$fixedBound) == 1L) {
+            object$fixedBound
+          } else {
+            stop("Supply fixed bounds for the refit rows.")
+          }
+      }
+    }
+  }
   args$data <- data
   args$weights <- weights
   args$subset <- NULL
@@ -498,6 +519,14 @@
     }
     return(coef(object))
   }
+  if (
+    inherits(object, "sfabiecross") &&
+      !object$estimatedBound &&
+      is.null(options$bound) &&
+      !is.null(data$.sfa_bie_bound)
+  ) {
+    options$bound <- data$.sfa_bie_bound
+  }
   fields <- options$fields
   options$fields <- NULL
   if (statistic == "efficiencies") {
@@ -562,7 +591,12 @@
 .sfa_parametric_data <- function(object) {
   data <- object$modelData
   n <- nrow(data)
-  if (inherits(object, "sfametacross")) {
+  if (inherits(object, "sfabiecross")) {
+    state <- .sfa_bie_prediction(object, response = FALSE)$states
+    y <- drop(object$matrices$Xvar %*% object$mlParam[object$index$beta]) +
+      stats::rnorm(n, sd = exp(state[, 4L] / 2)) -
+      object$S * .sfa_bie_rprior(object)
+  } else if (inherits(object, "sfametacross")) {
     if (object$approach == "huang") {
       stop(
         paste0(
@@ -864,6 +898,12 @@
     )
   }
   ok <- isTRUE(object$convergenceDiagnostics$success)
+  if (inherits(object, "sfabiecross")) {
+    ok <- ok &&
+      isTRUE(object$informationValid) &&
+      (!isTRUE(object$intInfo$accuracy$required) ||
+        isTRUE(object$intInfo$accuracy$passed))
+  }
   if (inherits(object, "sfaselectioncross")) {
     ok <- ok && isTRUE(object$probitDiagnostics$success)
   }
@@ -1004,6 +1044,10 @@
   if (inherits(reference, "sfaendocross")) {
     a <- .sfa_endo_matrices(reference, data)
     b <- .sfa_endo_matrices(fit, data)
+  } else if (inherits(reference, "sfabiecross")) {
+    bound <- if (!reference$estimatedBound) data$.sfa_bie_bound else NULL
+    a <- .sfa_bie_data(reference, data, bound, response = FALSE)$M
+    b <- .sfa_bie_data(fit, data, bound, response = FALSE)$M
   } else {
     a <- .sfa_meta_matrices(reference, data)
     b <- .sfa_meta_matrices(fit, data)
@@ -1030,6 +1074,9 @@
     "intInfo",
     "intRuleUsed",
     "integrationArguments",
+    "grid",
+    "accuracyPassed",
+    "accuracyHistory",
     "engine",
     "integration",
     "selectionGrid",

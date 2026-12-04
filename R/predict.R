@@ -12,6 +12,7 @@
 #           -Endogeneity Correction Stochastic Frontier Analysis
 #           -Metafrontier Stochastic Frontier Analysis
 #           -Bootstrapped inference for Stochastic Frontier Analysis
+#           -Bounded inefficiency Stochastic Frontier Analysis
 # Data: Cross sectional data & Pooled data
 #-------------------------------------------------------------------------------
 
@@ -654,4 +655,133 @@ predict.sfabootstrap <- function(
     ))
   }
   value
+}
+
+# predict.sfabiecross ----------
+#' @rdname predict
+#' @inheritParams sfabiecross
+#' @section Bounded inefficiency:
+#' Bounded fits additionally provide `type = "bound"` and `"moments"`.
+#' Their response means and prior moments use the normalized bounded law.
+#' Pass row-specific `bound` values for explicit prediction data when required.
+#' @export
+predict.sfabiecross <- function(
+  object,
+  newdata = NULL,
+  type = c(
+    "efficiency",
+    "bound",
+    "frontier",
+    "response",
+    "log_density",
+    "moments"
+  ),
+  newData = newdata,
+  bound = NULL,
+  ...
+) {
+  if (!is.null(newdata) && !identical(newData, newdata)) {
+    stop("Supply only one of newdata and newData.", call. = FALSE)
+  }
+  type <- match.arg(type)
+  if (type == "efficiency") {
+    return(efficiencies.sfabiecross(
+      object,
+      newData = newData,
+      bound = bound,
+      ...
+    ))
+  }
+  if (length(list(...))) {
+    stop("Unused bounded prediction arguments.", call. = FALSE)
+  }
+  if (type == "bound") {
+    .sfa_bie_require(object)
+    data <- newData %||% object$modelData
+    if (!is.data.frame(data) || !nrow(data)) {
+      stop("newData must be a nonempty data frame.", call. = FALSE)
+    }
+    if (object$estimatedBound) {
+      if (!is.null(bound)) {
+        stop(
+          "A fixed prediction bound override requires a fixed-bound fit.",
+          call. = FALSE
+        )
+      }
+      M <- .sfa_lcm_design(
+        object$boundDesign$formula,
+        object$boundDesign$info,
+        data,
+        "Qvar"
+      )$Qvar
+      return(setNames(
+        exp(drop(M %*% object$mlParam[object$index$bound])),
+        rownames(data)
+      ))
+    }
+    b <- bound %||%
+      if (is.null(newData)) {
+        exp(object$fixedLogBound)
+      } else if (length(object$fixedBound) == 1L) {
+        object$fixedBound
+      } else {
+        NULL
+      }
+    if (is.null(b)) {
+      stop(
+        "Supply bound for explicit new data from a fixed-vector-bound fit.",
+        call. = FALSE
+      )
+    }
+    if (
+      !is.numeric(b) ||
+        !length(b) %in% c(1L, nrow(data)) ||
+        any(!is.finite(b)) ||
+        any(b <= 0)
+    ) {
+      stop("Invalid prediction bounds.", call. = FALSE)
+    }
+    return(setNames(rep(b, length.out = nrow(data)), rownames(data)))
+  }
+  if (type == "frontier") {
+    .sfa_bie_require(object)
+    data <- newData %||% object$modelData
+    X <- .sfa_lcm_design(object$formula, object$modelInfo, data, "Xvar")$Xvar
+    return(setNames(
+      drop(X %*% object$mlParam[object$index$beta]),
+      rownames(data)
+    ))
+  }
+  d <- .sfa_bie_prediction(
+    object,
+    newData,
+    bound,
+    response = type == "log_density"
+  )
+  get <- function(kind) drop(.sfa_bie_local(d$states, object, kind = kind))
+  if (type == "log_density") {
+    out <- get(0L)
+    out[!d$active] <- NA_real_
+    return(setNames(out, rownames(d$data)))
+  }
+  mean <- get(2L)
+  if (type == "response") {
+    out <- drop(d$M$Xvar %*% object$mlParam[object$index$beta]) -
+      object$S * mean
+    out[!d$active] <- NA_real_
+    return(setNames(out, rownames(d$data)))
+  }
+  B <- exp(d$states[, 5L])
+  out <- data.frame(
+    mean = mean,
+    variance = get(9L),
+    skewness = get(10L),
+    bound = B,
+    row.names = rownames(d$data)
+  )
+  if (object$logDepVar) {
+    out$efficiency_mean <- get(4L)
+  }
+  out[!d$active, ] <- NA_real_
+  out
 }

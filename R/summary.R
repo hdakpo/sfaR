@@ -12,6 +12,7 @@
 #           -Endogeneity Correction Stochastic Frontier Analysis
 #           -Metafrontier Stochastic Frontier Analysis
 #           -Bootstrapped inference for Stochastic Frontier Analysis
+#           -Bounded inefficiency Stochastic Frontier Analysis
 # Data: Cross sectional data & Pooled data
 #-------------------------------------------------------------------------------
 
@@ -1205,5 +1206,120 @@ print.summary.sfabootstrap <- function(x, ...) {
   if (!is.null(x$bootstrapSummary)) {
     print(x$bootstrapSummary)
   }
+  invisible(x)
+}
+
+# summary.sfabiecross ----------
+#' @rdname summary
+#' @section Bounded inefficiency:
+#' Bounded summaries report parent and bound coefficients with actual bounded
+#' moments, support ranges, KKT checks and integration diagnostics.
+#' @export
+summary.sfabiecross <- function(
+  object,
+  grad = FALSE,
+  ci = FALSE,
+  ...,
+  level = 0.95,
+  moments = TRUE,
+  efficiency = TRUE
+) {
+  if (length(list(...))) {
+    stop("Unused bounded summary arguments.", call. = FALSE)
+  }
+  for (n in c("grad", "ci", "moments", "efficiency")) {
+    .sfa_logical(get(n), n)
+  }
+  level <- .sfa_level(level)
+  se <- .sfa_report_se(object$invHessian, object$inferenceReady)
+  out <- utils::modifyList(
+    object,
+    list(
+      call = object$call,
+      udist = object$udist,
+      Nobs = nobs(object),
+      nParm = object$nParm,
+      mlLoglik = object$mlLoglik,
+      mlRes = .sfa_report_table(
+        object$mlParam,
+        se$se,
+        if (grad) object$gradient else NULL,
+        ci,
+        level
+      ),
+      estimatedBound = object$estimatedBound,
+      inferenceReady = object$inferenceReady,
+      convergenceDiagnostics = object$convergenceDiagnostics,
+      accuracy = object$intInfo$accuracy,
+      starts = object$startDiagnostics,
+      moments = if (moments) {
+        predict.sfabiecross(object, type = "moments")
+      } else {
+        NULL
+      },
+      bound = predict.sfabiecross(object, type = "bound"),
+      notes = se$notes,
+      grid = object$grid
+    ),
+    keep.null = TRUE
+  )
+  if (!efficiency && !is.null(out$moments)) {
+    out$moments$efficiency_mean <- NULL
+  }
+  class(out) <- c("summary.sfabiecross", "sfabiecross", "sfacross")
+  out
+}
+
+# print.summary.sfabiecross ----------
+#' @rdname summary
+#' @export
+print.summary.sfabiecross <- function(
+  x,
+  digits = max(3, getOption("digits") - 2),
+  ...
+) {
+  cat("Bounded-inefficiency stochastic frontier:", x$udist, "\n")
+  .sfa_report_section("Model information")
+  cat("Likelihood observations:", nobs(x), "  Parameters:", x$nParm, "\n")
+  cat("Bound:", if (x$estimatedBound) "estimated" else "fixed", "\n")
+  .sfa_report_section("Maximum likelihood estimates")
+  .sfa_report_coefficients(x$mlRes, digits)
+  .sfa_report_section("Bounded inefficiency moments")
+  cat(
+    "Bound range:",
+    paste(format(range(x$bound), digits = digits), collapse = " to "),
+    "\n"
+  )
+  if (!is.null(x$moments)) {
+    cat("Means of covariate-specific bounded moments:\n")
+    print(colMeans(x$moments, na.rm = TRUE), digits = digits)
+  }
+  .sfa_report_section("Model fit")
+  print(
+    c(logLik = x$mlLoglik, AIC = ic(x), BIC = ic(x, IC = "BIC")),
+    digits = digits
+  )
+  .sfa_report_section("Estimation diagnostics")
+  .sfa_report_convergence(x$convergenceDiagnostics, digits)
+  cat(
+    "Final grid accuracy:",
+    if (is.na(x$accuracyPassed)) {
+      "not checked"
+    } else {
+      x$accuracyPassed
+    },
+    "  Nodes:",
+    length(x$grid$log_t),
+    "\n"
+  )
+  if (!isTRUE(x$inferenceReady)) {
+    cat(
+      "Inspect convergence and integration checks when using Wald inference.\n"
+    )
+  }
+  if (length(x$notes)) {
+    cat(paste(x$notes, collapse = " "), "\n")
+  }
+  .sfa_report_footer(x$mlDate)
   invisible(x)
 }

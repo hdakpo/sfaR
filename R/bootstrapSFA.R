@@ -1,13 +1,13 @@
 ################################################################################
-#                                                                              #
-# R functions for the sfaR package                                             #
-#                                                                              #
+#                                                                              
+# R functions for the sfaR package                                             
+#                                                                              
 ################################################################################
 
-#------------------------------------------------------------------------------#
-# Model: Bootstrap Stochastic Frontiers Analysis Models                        #
-# Data: Cross sectional data & Pooled data                                     #
-#------------------------------------------------------------------------------#
+# ------------------------------------------------------------------------------
+# Model: Bootstrap Stochastic Frontiers Analysis Models                        
+# Data: Cross sectional data & Pooled data                                     
+# ------------------------------------------------------------------------------
 
 #' Bootstrap fitted cross-sectional stochastic frontiers
 #'
@@ -50,6 +50,10 @@
 #'   must be specified before treating them as bootstrap frequencies.
 #'
 #' @details
+#' Bounded frontiers support pairs and parametric resampling.
+#' Fixed bounds remain attached to records, while estimated bound equations
+#' are refitted with their trained bases.
+#' Parametric draws use the normalized bounded prior.
 #' Pairs bootstrap resamples complete positive-weight records.
 #' Metafrontiers resample within observed groups.
 #' Two-step estimators refit all stages;
@@ -419,7 +423,8 @@ bootstrapSFA <- function(
 #'   `"basic"` or symmetric `"normal"`.
 #'   Basic/normal intervals can leave a statistic's natural support.
 #'   They are not clipped to force support compliance.
-#' @param ... Original method arguments, or arguments identifying the saved
+#' @param ...
+#' Original method arguments, or arguments identifying the saved
 #'   bootstrap target.
 #'   Bootstrap extraction rejects changed evaluation rows or statistic settings.
 #' @details

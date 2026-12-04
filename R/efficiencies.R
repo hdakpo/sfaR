@@ -1,7 +1,7 @@
 ################################################################################
-#                                                                              #
-# R functions for the sfaR package                                             #
-#                                                                              #
+#
+# R functions for the sfaR package
+#
 ################################################################################
 
 #-------------------------------------------------------------------------------
@@ -12,6 +12,7 @@
 #           -Endogeneity Correction Stochastic Frontier Analysis
 #           -Metafrontier Stochastic Frontier Analysis
 #           -Bootstrapped inference for Stochastic Frontier Analysis
+#           -Bounded inefficiency Stochastic Frontier Analysis
 # Data: Cross sectional data & Pooled data
 #-------------------------------------------------------------------------------
 
@@ -161,6 +162,7 @@
 #' Uniform models use `u1` and `u2`.
 #' LCM results add class probabilities and class suffixes.
 #' Exact columns follow the selected calculation.
+#'
 # @author K Hervé Dakpo
 
 #' @seealso \code{\link{bootstrapSFA}}, \code{\link{sfabootstrap-methods}},
@@ -221,6 +223,7 @@
 #' @aliases efficiencies.sfacross
 #' @export
 #' @export efficiencies
+# conditional efficiencies sfacross ----------
 # conditional efficiencies sfacross ----------
 efficiencies.sfacross <- function(object, level = 0.95, newData = NULL, ...) {
   level <- .sfa_level(level)
@@ -354,4 +357,60 @@ efficiencies.sfabootstrap <- function(
     ))
   }
   value
+}
+
+# efficiencies.sfabiecross ----------
+#' @rdname efficiencies
+#' @inheritParams sfabiecross
+#' @section Bounded inefficiency:
+#' Bounded fits return posterior mean and variance, equal-tail intervals and,
+#' for log frontiers, JLMS and BC measures with their support floor.
+#' These latent intervals differ from bootstrap sampling intervals.
+#' @export
+efficiencies.sfabiecross <- function(
+  object,
+  level = 0.95,
+  newData = NULL,
+  details = FALSE,
+  bound = NULL,
+  ...
+) {
+  if (length(list(...))) {
+    stop("Unused bounded efficiency arguments.", call. = FALSE)
+  }
+  level <- .sfa_level(level)
+  .sfa_logical(details, "details")
+  d <- .sfa_bie_prediction(object, newData, bound, TRUE)
+  get <- function(kind) drop(.sfa_bie_local(d$states, object, kind = kind))
+  B <- exp(d$states[, 5L])
+  mean <- get(1L)
+  lower <- .sfa_bie_quantile(d$states, object, (1 - level) / 2)
+  upper <- .sfa_bie_quantile(d$states, object, (1 + level) / 2)
+  out <- data.frame(
+    u = mean,
+    uVar = get(8L),
+    uLB = lower,
+    uUB = upper,
+    bound = B,
+    row.names = rownames(d$data)
+  )
+  if (object$logDepVar) {
+    out$teJLMS <- exp(-mean)
+    out$teBC <- get(3L)
+    out$teBC_reciprocal <- get(5L)
+    out$teLB <- exp(-upper)
+    out$teUB <- exp(-lower)
+    out$efficiency_floor <- exp(-B)
+  }
+  out[!d$active, ] <- NA_real_
+  if (details) {
+    return(list(
+      efficiencies = out,
+      level = level,
+      grid = object$grid,
+      accuracy = object$intInfo$accuracy,
+      interval = "Posterior equal-tail interval from bounded integral inversion"
+    ))
+  }
+  out
 }

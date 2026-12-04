@@ -21,6 +21,7 @@
 
 #include <TMB.hpp>
 
+#include "sfabiecross.hpp"
 #include "sfacrossLikelihoods.hpp"
 #include "sfacrossMargCondEu.hpp"
 #include "sfaendo.hpp"
@@ -30,6 +31,12 @@
 
 template <class Type> Type objective_function<Type>::operator()() {
   DATA_STRING(model);
+
+  // Bounded-inefficiency frontiers ----------
+  if (model == "sfaBIECross")
+    return sfaBIECross(this);
+  if (model == "sfaBIELocal")
+    return sfaBIELocal(this);
 
   // --- Endogeneity correction SFA ----------
   if (model == "sfaendoLikelihood")

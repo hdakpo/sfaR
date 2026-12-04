@@ -11,6 +11,7 @@
 #           -Endogeneity Correction Stochastic Frontier Analysis
 #            -Metafrontier Stochastic Frontier Analysis
 #           -Bootstrapped inference for Stochastic Frontier Analysis
+#           -Bounded inefficiency Stochastic Frontier Analysis
 # Data: Cross sectional data & Pooled data
 #-------------------------------------------------------------------------------
 
@@ -899,4 +900,42 @@ partialEffects.sfabootstrap <- function(
         ))
     }
     value
+}
+
+# Differentiate bounded inefficiency with respect to original variabl ----------
+#' @rdname partialEffects
+#' @inheritParams sfabiecross
+#' @section Bounded inefficiency:
+#' Bounded-model effects include derivatives through an estimated log-bound
+#' equation, along with selected parent and frontier paths.
+#' Fixed numeric bounds are held fixed.
+#' @export
+partialEffects.sfabiecross <- function(
+    object,
+    newData = NULL,
+    ...,
+    variables = NULL,
+    scale = c("variable", "design"),
+    type = NULL,
+    combine = "none",
+    total = TRUE,
+    details = FALSE,
+    step = .Machine$double.eps^(1 / 5),
+    tolerance = 1e-5,
+    bound = NULL
+) {
+    .sfa_bie_partial(
+        object,
+        newData,
+        variables,
+        scale,
+        type,
+        combine,
+        total,
+        details,
+        step,
+        tolerance,
+        bound,
+        ...
+    )
 }

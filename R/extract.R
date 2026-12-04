@@ -12,6 +12,7 @@
 #           -Endogeneity Correction Stochastic Frontier Analysis
 #           -Metafrontier Stochastic Frontier Analysis
 #           -Bootstrapped inference for Stochastic Frontier Analysis
+#           -Bounded inefficiency Stochastic Frontier Analysis
 # Data: Cross sectional data & Pooled data
 #-------------------------------------------------------------------------------
 
@@ -103,7 +104,7 @@
 # results extraction for texreg ----------
 extract.sfacross <- function(model, ...) {
   p <- .sfa_report_coef(model)
-  covariance_only <- inherits(model, "sfamixturecross") ||
+  covariance_only <- inherits(model, c("sfamixturecross", "sfabiecross")) ||
     class(model)[1L] %in%
       c(
         "sfacross",
@@ -369,4 +370,15 @@ methods::setMethod(
   "extract",
   signature = "sfabootstrap",
   definition = extract.sfabootstrap
+)
+
+# Extract bounded frontier results for texreg ----------
+#' @rdname extract
+#' @export
+extract.sfabiecross <- function(model, ...) extract.sfacross(model, ...)
+methods::setOldClass(c("sfabiecross", "sfacross"))
+methods::setMethod(
+  texreg::extract,
+  signature = "sfabiecross",
+  definition = extract.sfabiecross
 )

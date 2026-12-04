@@ -12,6 +12,7 @@
 #           -Endogeneity Correction Stochastic Frontier Analysis
 #           -Metafrontier Stochastic Frontier Analysis
 #           -Bootstrapped inference for Stochastic Frontier Analysis
+#           -Bounded inefficiency Stochastic Frontier Analysis
 # Data: Cross sectional data & Pooled data
 #-------------------------------------------------------------------------------
 
@@ -280,3 +281,26 @@ coef.summary.sfabootstrap <- function(object, ...) {
   class(object) <- setdiff(class(object), "summary.sfabootstrap")
   coef(object, ...)
 }
+
+# coef.sfabiecross ----------
+#' @rdname coef
+#' @export
+coef.sfabiecross <- function(object, extraPar = FALSE, ...) {
+  .sfa_logical(extraPar, "extraPar")
+  if (extraPar) {
+    stop(
+      "Use predict(type='moments') for bounded moments and predict(type='bound') for support endpoints.",
+      call. = FALSE
+    )
+  }
+  object$mlParam
+}
+
+# coef.summary.sfabiecross ----------
+#' @rdname coef
+#' @section Bounded inefficiency:
+#' Bounded-frontier coefficients follow the parent layout, followed by log-bound
+#' coefficients.
+#' Use predictions for bounded moments rather than `extraPar = TRUE`.
+#' @export
+coef.summary.sfabiecross <- function(object, ...) object$mlRes

@@ -411,3 +411,19 @@ confint.sfabootstrap <- function(
 #' @seealso \code{\link{confint}}, \code{\link{bootstrapSFA}},
 #' \code{\link{vcov}}
 NULL
+
+# Compute coefficient intervals for a bounded frontier ----------
+#' @rdname confint-frontier
+#' @export
+confint.sfabiecross <- function(
+  object,
+  parm = NULL,
+  level = .95,
+  scale = c("estimation", "natural"),
+  ...
+) {
+  if (length(list(...))) {
+    stop("Unused confidence interval arguments.", call. = FALSE)
+  }
+  .sfa_confint_wald(object, parm, level, match.arg(scale))
+}

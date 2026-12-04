@@ -1170,8 +1170,12 @@ marginal <- function(object, ...) {
 
 # Check the existing numerical shape limits before PCF AD evaluation ----------
 .sfa_pcf_valid <- function(p, bounds, size = length(p)) {
-  is.numeric(p) && length(p) == size && size > 0L &&
-    all(is.finite(p)) && p[size] > bounds[1L] && p[size] < bounds[2L]
+  is.numeric(p) &&
+    length(p) == size &&
+    size > 0L &&
+    all(is.finite(p)) &&
+    p[size] > bounds[1L] &&
+    p[size] < bounds[2L]
 }
 
 # Reject invalid PCF trials before entering the native objective ----------
@@ -1180,18 +1184,24 @@ marginal <- function(object, ...) {
   valid <- function(p) .sfa_pcf_valid(p, bounds, size)
   ad$value_tot <- function(par = NULL) {
     p <- par %||% raw$par()
-    if (!valid(p)) return(-Inf)
+    if (!valid(p)) {
+      return(-Inf)
+    }
     v <- as.numeric(raw$value_tot(p))
     if (is.finite(v)) v else -Inf
   }
   ad$grad_tot <- function(par = NULL) {
     p <- par %||% raw$par()
-    if (!valid(p)) return(rep(NA_real_, size))
+    if (!valid(p)) {
+      return(rep(NA_real_, size))
+    }
     raw$grad_tot(p)
   }
   ad$hess <- function(par = NULL) {
     p <- par %||% raw$par()
-    if (!valid(p)) return(matrix(NA_real_, size, size))
+    if (!valid(p)) {
+      return(matrix(NA_real_, size, size))
+    }
     raw$hess(p)
   }
   ad
@@ -1260,8 +1270,10 @@ marginal <- function(object, ...) {
   }
   assemble <- function(extra_data = list(), obs_extra = list(), info = list()) {
     if (intRule == "pcf" && !.sfa_pcf_valid(startVal, shape_bounds)) {
-      stop("The starting PCF shape is outside its numerical limits.",
-           call. = FALSE)
+      stop(
+        "The starting PCF shape is outside its numerical limits.",
+        call. = FALSE
+      )
     }
     modAD <- sfaMakeAD(
       datList = c(list(model = spec$model[[intRule]]), base_data, extra_data),
@@ -2053,6 +2065,9 @@ marginal <- function(object, ...) {
 ## Identify positive-shape coordinates on the estimation scale ----------
 .sfa_shape_labels <- function(object) {
   p <- coef(object)
+  if (inherits(object, "sfabiecross")) {
+    return(names(p)[object$index$shape])
+  }
   if (inherits(object, "sfametacross")) {
     out <- unlist(
       lapply(object$groupNames, function(g) {
@@ -3261,5 +3276,21 @@ marginal <- function(object, ...) {
 
 ## Merge fitting overrides without dropping inherited control fields ----------
 .sfa_fit_merge <- function(base, override) {
-  utils::modifyList(base, override, keep.null = TRUE)
+  named <- function(x) {
+    is.list(x) &&
+      !is.object(x) &&
+      length(x) > 0L &&
+      length(names(x)) == length(x) &&
+      all(nzchar(names(x)))
+  }
+  for (n in names(override)) {
+    base[n] <- list(
+      if (named(base[[n]]) && named(override[[n]])) {
+        .sfa_fit_merge(base[[n]], override[[n]])
+      } else {
+        override[[n]]
+      }
+    )
+  }
+  base
 }

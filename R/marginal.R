@@ -12,6 +12,7 @@
 #           -Endogeneity Correction Stochastic Frontier Analysis
 #           -Metafrontier Stochastic Frontier Analysis
 #           -Bootstrapped inference for Stochastic Frontier Analysis
+#           -Bounded inefficiency Stochastic Frontier Analysis
 # Data: Cross sectional data & Pooled data
 #-------------------------------------------------------------------------------
 
@@ -138,7 +139,8 @@
 #'   `"fixed"` holds its correction fixed.
 #'   Must be named.
 #'   Prior-moment effects do not depend on that choice.
-#' @param ... Reserved for method extensions;
+#' @param ...
+#' Reserved for method extensions;
 #'   currently unused.
 #'
 #' @name marginal
@@ -159,7 +161,6 @@
 #' ends with `"_c#"` where `"#"` is the class number.
 #'
 # @author K Hervé Dakpo
-
 #' @seealso \code{\link{bootstrapSFA}}, \code{\link{sfabootstrap-methods}},
 #' \code{\link{sfacross}}, \code{\link{efficiencies}},
 #' \code{\link{sfalcmcross}}, \code{\link{sfaselectioncross}}
@@ -427,4 +428,26 @@ marginal.sfabootstrap <- function(
     ))
   }
   value
+}
+
+# marginal.sfabiecross ----------
+#' @rdname marginal
+#' @section Bounded inefficiency:
+#' For bounded fits, design effects include the estimated bound equation.
+#' Fixed numeric bounds remain fixed.
+#' Use `partialEffects()` for transformed original covariates.
+#' @export
+marginal.sfabiecross <- function(
+  object,
+  newData = NULL,
+  type = c("frontier", "conditional"),
+  ...
+) {
+  .sfa_bie_partial(
+    object,
+    newData,
+    scale = "design",
+    type = match.arg(type),
+    ...
+  )
 }

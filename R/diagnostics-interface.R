@@ -153,6 +153,9 @@
     )
   }
   fit <- job$value
+  if (fit$nParm == object$nParm) {
+    .sfa_diag_same_bounds(object, fit)
+  }
   matched <- match(rownames(fit$modelData), rownames(object$modelData))
   if (anyNA(matched)) {
     stop("A diagnostic refit lost its row mapping.")
@@ -163,6 +166,31 @@
   }
   attr(fit, "diagnosticRefit") <- job[c("warnings", "messages", "output")]
   fit
+}
+
+# Keep the declared parameter domain fixed during diagnostic refits ----------
+.sfa_diag_same_bounds <- function(original, fit) {
+  for (field in c("lower", "upper")) {
+    old <- as.numeric(original$convergenceDiagnostics[[field]])
+    new <- as.numeric(fit$convergenceDiagnostics[[field]])
+    if (!identical(old, new)) {
+      stop(
+        "Diagnostic refits must preserve the recorded parameter bounds.",
+        call. = FALSE
+      )
+    }
+  }
+  for (field in c("log_P_bounds", "log_mu_bounds")) {
+    old <- original$refitSpec$args$control[[field]] %||% c(-20, 20)
+    new <- fit$refitSpec$args$control[[field]] %||% c(-20, 20)
+    if (!identical(as.numeric(old), as.numeric(new))) {
+      stop(
+        "Diagnostic refits must preserve the kernel shape bounds.",
+        call. = FALSE
+      )
+    }
+  }
+  invisible(TRUE)
 }
 
 # Prepare a portable reference without changing the original fit ----------
@@ -228,13 +256,15 @@
       if (!is.numeric(h) || !is.numeric(M)) {
         stop("The fitted DE grid has no spacing or window metadata.")
       }
-      domain <- if (.shape_specs[[object$udist]]$de_data == "t01") {
-        "unit"
-      } else "positive"
-      finer$intInfo$de <- .sfa_de_probe(domain,
-        list(h = h, M = M, smax = h * M,
-          logt_max = object$intInfo$logt_max %||%
-            .sfa_de_logmax(object$udist)), "tail")
+      generator <- if (.shape_specs[[object$udist]]$de_data == "t01") {
+        de_tanhsinh01_nodes_log
+      } else {
+        de_expsinh_nodes_log
+      }
+      finer$intInfo$de <- generator(
+        h = h / 2,
+        M = 2L * M + ceiling(2 / h)
+      )
     } else {
       stop("A deterministic fitted integration rule is required.")
     }
@@ -314,103 +344,56 @@
   if (is.null(large) || nrow(small) != nrow(large)) {
     return(FALSE)
   }
+  if (ncol(small) == 0L) {
+    return(TRUE)
+  }
+  if (ncol(large) == 0L) {
+    return(all(abs(small) <= tolerance))
+  }
   q <- qr(large, tol = tolerance)
   r <- qr.resid(q, small)
   max(abs(r)) <= tolerance * max(1, max(abs(small)))
 }
 
-# Certify supported regular restrictions between frontier models ----------
+# Verify an exact finite embedding through the shared registry ----------
 .sfa_diag_nested <- function(restricted, full) {
-  a <- .sfa_diag_matrices(restricted)
-  b <- .sfa_diag_matrices(full)
-  family <- identical(restricted$udist, full$udist) &&
-    identical(restricted$scaling, full$scaling)
-  half <- restricted$udist == "hnormal" &&
-    full$udist == "tnormal" &&
-    !isTRUE(full$scaling)
-  if (!family && !half) {
-    return(FALSE)
-  }
-  fields <- c("Xvar", "uHvar", "vHvar", if (family) "muHvar")
-  spans <- all(vapply(
-    fields,
-    function(n) {
-      .sfa_diag_span(a[[n]], b[[n]])
+  isTRUE(tryCatch(
+    {
+      .sfa_nest_check(restricted, full, likelihood = FALSE)
+      TRUE
     },
-    logical(1)
+    error = function(e) FALSE
   ))
-  if (!spans) {
-    return(FALSE)
-  }
-  shape <- .sfacross_family(restricted$udist)$shape
-  for (n in shape) {
-    i <- match(n, names(restricted$mlParam))
-    j <- match(n, names(full$mlParam))
-    if (is.na(i) || is.na(j)) {
-      return(FALSE)
-    }
-    da <- restricted$convergenceDiagnostics
-    db <- full$convergenceDiagnostics
-    if (
-      length(da$lower) != restricted$nParm ||
-        length(db$lower) != full$nParm ||
-        db$lower[j] > da$lower[i] ||
-        db$upper[j] < da$upper[i]
-    ) {
-      return(FALSE)
-    }
-  }
-  TRUE
 }
 
-# Identify familiar nesting relations before directional comparisons ----------
+# Use the same relationships for LR and Vuong comparisons ----------
 .sfa_diag_relationship <- function(a, b) {
-  if (.sfa_diag_nested(a, b) || .sfa_diag_nested(b, a)) {
-    return("nested")
-  }
-  pairs <- list(
-    c("exponential", "gamma"),
-    c("exponential", "weibull"),
-    c("rayleigh", "weibull"),
-    c("gamma", "gengamma"),
-    c("weibull", "gengamma"),
-    c("hnormal", "gengamma"),
-    c("hnormal", "foldednormal"),
-    c("hnormal", "nakagami"),
-    c("rayleigh", "nakagami"),
-    c("genexponential", "wexponential"),
-    c("exponential", "betaexpo")
-  )
-  hit <- which(vapply(
-    pairs,
-    function(z) {
-      setequal(z, c(a$udist, b$udist))
-    },
-    logical(1)
-  ))
-  if (a$udist != b$udist && length(hit)) {
-    pair <- pairs[[hit[1L]]]
-    small <- if (a$udist == pair[1L]) a else b
-    large <- if (a$udist == pair[2L]) a else b
-    A <- .sfa_diag_matrices(small)
-    B <- .sfa_diag_matrices(large)
-    spans <- all(vapply(
-      c("Xvar", "uHvar", "vHvar"),
-      function(n) {
-        .sfa_diag_span(A[[n]], B[[n]])
-      },
-      logical(1)
-    ))
-    constant <- .sfa_diag_span(matrix(1, nrow(B$uHvar), 1L), B$uHvar)
-    if (spans && constant) {
-      if (large$udist %in% c("foldednormal", "betaexpo")) {
-        return("nested_singular")
-      }
-      return("nested_distribution")
+  related <- FALSE
+  for (direction in list(list(a, b), list(b, a))) {
+    entry <- .sfa_nest_entry(direction[[1L]], direction[[2L]])
+    if (is.null(entry)) {
+      next
     }
-    return("related")
+    related <- TRUE
+    if (!entry$finite) {
+      return("limiting_relation")
+    }
+    checked <- tryCatch(
+      .sfa_nest_check(direction[[1L]], direction[[2L]], likelihood = FALSE),
+      error = function(e) NULL
+    )
+    if (is.null(checked)) {
+      next
+    }
+    if (checked$nullGeometry != "regular") {
+      return("nested_singular")
+    }
+    if (entry$restricted == entry$alternative) {
+      return("nested")
+    }
+    return("nested_distribution")
   }
-  "overlapping_or_nonnested"
+  if (related) "related" else "overlapping_or_nonnested"
 }
 
 # Assemble a test result with availability and numerical information ----------
@@ -474,7 +457,31 @@
     sum(.5 * (log(2 * pi) + eta + z2))
   }
   start <- c(ols$coefficients, startV)
-  if (ncol(V) == 1L && constant) {
+  parts <- .sfa_nest_parts(object)
+  at <- c(parts$beta, parts$noise)
+  lower <- object$convergenceDiagnostics$lower[at]
+  upper <- object$convergenceDiagnostics$upper[at]
+  if (
+    length(lower) != length(start) ||
+      length(upper) != length(start) ||
+      anyNA(lower) ||
+      anyNA(upper)
+  ) {
+    stop("The Gaussian null needs complete recorded parameter bounds.")
+  }
+  bounded <- any(is.finite(c(lower, upper)))
+  if (bounded) {
+    fit <- stats::nlminb(
+      pmin(upper, pmax(lower, start)),
+      fn,
+      function(p) fn(p, TRUE),
+      lower = lower,
+      upper = upper,
+      control = list(iter.max = 2000L, eval.max = 4000L, rel.tol = 1e-12)
+    )
+    p <- fit$par
+    convergence <- fit$convergence
+  } else if (ncol(V) == 1L && constant) {
     p <- start
     convergence <- 0L
   } else {
@@ -489,15 +496,29 @@
     convergence <- fit$convergence
   }
   score <- fn(p, TRUE)
+  projected <- score
+  slack <- 1e-7 * pmax(1, abs(p))
+  activeLower <- is.finite(lower) & p - lower <= slack
+  activeUpper <- is.finite(upper) & upper - p <= slack
+  projected[activeLower & score > 0] <- 0
+  projected[activeUpper & score < 0] <- 0
   list(
     coefficients = p,
     logLik = -fn(p),
     nParameters = length(p),
     mean = drop(X %*% p[seq_len(nx)]),
     sd = exp(drop(V %*% p[nx + seq_len(ncol(V))]) / 2),
-    success = convergence == 0L && max(abs(score)) < 1e-4,
+    success = convergence == 0L &&
+      all(is.finite(projected)) &&
+      max(abs(projected)) < 1e-4 &&
+      all(p >= lower & p <= upper),
     gradient = score,
-    method = if (ncol(V) == 1L && constant) {
+    projectedGradient = projected,
+    lower = lower,
+    upper = upper,
+    method = if (bounded) {
+      "Gaussian ML with the declared frontier and noise bounds"
+    } else if (ncol(V) == 1L && constant) {
       "Gaussian ML (OLS coefficients, ML variance)"
     } else {
       "Gaussian ML with the fitted noise equation"
@@ -507,9 +528,32 @@
 
 # Verify that the zero-inefficiency null lies in the model closure ----------
 .sfa_diag_zero_closure <- function(object) {
-  m <- .sfa_diag_matrices(object)
+  z <- .sfa_nest_parts(object)
+  lower <- object$convergenceDiagnostics$lower
+  upper <- object$convergenceDiagnostics$upper
+  if (isTRUE(object$scaling)) {
+    return(
+      is.infinite(lower[z$cu]) &&
+        lower[z$cu] < 0 &&
+        lower[z$tau] <= 0 &&
+        upper[z$tau] >= 0
+    )
+  }
   field <- if (object$udist == "lognormal") "muHvar" else "uHvar"
-  .sfa_diag_span(matrix(1, nrow(object$modelData), 1L), m[[field]])
+  X <- z$m[[field]]
+  if (!.sfa_diag_span(matrix(1, nrow(X), 1L), X)) {
+    return(FALSE)
+  }
+  direction <- qr.coef(qr(X), rep(1, nrow(X)))
+  at <- if (field == "muHvar") z$location else z$delta
+  positive <- direction > 1e-10
+  negative <- direction < -1e-10
+  free <- all(is.infinite(lower[at[positive]]) & lower[at[positive]] < 0) &&
+    all(is.infinite(upper[at[negative]]) & upper[at[negative]] > 0)
+  if (object$udist %in% c("tnormal", "foldednormal")) {
+    free <- free && all(lower[z$location] <= 0 & upper[z$location] >= 0)
+  }
+  free
 }
 
 # Check convergence at the Gaussian boundary ----------
@@ -535,8 +579,18 @@
   ))
   if (!.sfa_diag_boundary_ok(fit, null, tolerance)) {
     polish <- control
-    polish$optimSequence <- list(list(method = "nr", iterlim = 200L))
-    polish$control$tol <- min(control$control$tol %||% 1e-10, 1e-12)
+    bounds <- fit$convergenceDiagnostics
+    bounded <- any(is.finite(c(bounds$lower, bounds$upper)))
+    polish$optimSequence <- if (bounded) {
+      list(list(
+        method = "nlminb",
+        iterlim = 200L,
+        control = list(lower = bounds$lower, upper = bounds$upper)
+      ))
+    } else {
+      list(list(method = "nr", iterlim = 200L))
+    }
+    polish$tol <- min(control$tol %||% 1e-10, 1e-12)
     job <- .sfa_capture_job(.sfa_diag_refit(fit, data, polish))
     candidate <- job$value
     attempts[[2L]] <- list(
