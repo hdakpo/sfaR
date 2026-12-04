@@ -435,7 +435,12 @@
 #'     This representation does not require a user-selected likelihood grid or
 #'     simulation draw count.
 #'     The special functions themselves are evaluated numerically, so stable
-#'     evaluation and floating-point limitations still matter.}
+#'     evaluation and floating-point limitations still matter.
+#'     Per-observation integral derivatives can cost more than a simple
+#'     closed-form likelihood.
+#'     PCF trials outside the configured numerical log-shape limits are
+#'     rejected before AD evaluation.
+#'     `Nodes`, `Nsim` and `deAdaptive` do not control this route.}
 #'   \item{Weibull: `de`.}{ The transformed integrand can have fractional-power
 #'     endpoint behavior, and the normal-noise kernel can become sharply
 #'     concentrated.

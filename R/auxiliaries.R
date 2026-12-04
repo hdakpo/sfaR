@@ -1168,6 +1168,35 @@ marginal <- function(object, ...) {
   }
 }
 
+# Check the existing numerical shape limits before PCF AD evaluation ----------
+.sfa_pcf_valid <- function(p, bounds, size = length(p)) {
+  is.numeric(p) && length(p) == size && size > 0L &&
+    all(is.finite(p)) && p[size] > bounds[1L] && p[size] < bounds[2L]
+}
+
+# Reject invalid PCF trials before entering the native objective ----------
+.sfa_pcf_guard <- function(ad, bounds, size) {
+  raw <- ad
+  valid <- function(p) .sfa_pcf_valid(p, bounds, size)
+  ad$value_tot <- function(par = NULL) {
+    p <- par %||% raw$par()
+    if (!valid(p)) return(-Inf)
+    v <- as.numeric(raw$value_tot(p))
+    if (is.finite(v)) v else -Inf
+  }
+  ad$grad_tot <- function(par = NULL) {
+    p <- par %||% raw$par()
+    if (!valid(p)) return(rep(NA_real_, size))
+    raw$grad_tot(p)
+  }
+  ad$hess <- function(par = NULL) {
+    p <- par %||% raw$par()
+    if (!valid(p)) return(matrix(NA_real_, size, size))
+    raw$hess(p)
+  }
+  ad
+}
+
 # Construct the numerical backend for a shape-family convolution
 .make_shape_backend <- function(
   dist,
@@ -1230,11 +1259,18 @@ marginal <- function(object, ...) {
     stats::setNames(list(shape_bounds), spec$bound_arg)
   }
   assemble <- function(extra_data = list(), obs_extra = list(), info = list()) {
+    if (intRule == "pcf" && !.sfa_pcf_valid(startVal, shape_bounds)) {
+      stop("The starting PCF shape is outside its numerical limits.",
+           call. = FALSE)
+    }
     modAD <- sfaMakeAD(
       datList = c(list(model = spec$model[[intRule]]), base_data, extra_data),
       paraVal = startVal,
       dll = "sfaTMB"
     )
+    if (intRule == "pcf") {
+      modAD <- .sfa_pcf_guard(modAD, shape_bounds, length(startVal))
+    }
     fn_name <- spec$like[[intRule]]
     # Resolve in this backend's lexical scope, independently of its later
     # caller.
@@ -2414,7 +2450,9 @@ marginal <- function(object, ...) {
     }
     integration$control$order <- NULL
   }
-  .sfa_backend_fixed(spec, parm, args, integration, c(-20, 20), c(-20, 20))
+  p_bounds <- object$intInfo$logP_bounds %||% c(-20, 20)
+  mu_bounds <- object$intInfo$log_mu_bounds %||% c(-20, 20)
+  .sfa_backend_fixed(spec, parm, args, integration, p_bounds, mu_bounds)
 }
 
 # Internal criterion construction and availability checks ----------

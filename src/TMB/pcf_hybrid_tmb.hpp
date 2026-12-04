@@ -13,7 +13,9 @@
 // Supply d = q-z analytically to retain small shifts in extreme tails.
 // meanT returns the corresponding positive-power integral's mean of t.
 // TMB atomics differentiate the shared pcf_centered_internal.h calculation.
-// Native R likelihood scores use forward AD of the same centered integral.
+// Only eta and z enter the numerical atomic.
+// The q/d centering correction is differentiated algebraically.
+// Native R likelihood scores use the same decomposition.
 
 #ifndef PCF_HYBRID_TMB_HPP
 #define PCF_HYBRID_TMB_HPP
@@ -29,16 +31,18 @@ template <class T> T logU_hybrid_kernel(T eta, T z, bool mean = false) {
       sfar_pcf::integral<T>(eta, z, T(0), T(0), false, mean, Value());
   return mean ? r.mean_t : r.logvalue;
 }
-template <class T> T centered(T eta, T z, T q, T d) {
-  return sfar_pcf::integral<T>(eta, z, q, d, true, false, Value()).logvalue;
+template <class T> T centered_core(T eta, T z) {
+  bool left = Value()(z) < 0;
+  return sfar_pcf::integral<T>(eta, z, T(0), T(0), left, false, Value())
+      .logvalue;
 }
 } // namespace pcf_hybrid_tmb
 TMB_BIND_ATOMIC(sfacross_gamma_logU_atomic, 11,
                 pcf_hybrid_tmb::logU_hybrid_kernel(x[0], x[1]))
 TMB_BIND_ATOMIC(sfacross_meanT_atomic, 11,
                 pcf_hybrid_tmb::logU_hybrid_kernel(x[0], x[1], true))
-TMB_BIND_ATOMIC(sfacross_centered_logU_atomic, 1111,
-                pcf_hybrid_tmb::centered(x[0], x[1], x[2], x[3]))
+TMB_BIND_ATOMIC(sfacross_centered_logU_atomic, 11,
+                pcf_hybrid_tmb::centered_core(x[0], x[1]))
 namespace sfa_pcf_tmb {
 template <class T> T logU(const T &eta, const T &z) {
   CppAD::vector<T> x(3);
@@ -56,13 +60,17 @@ template <class T> T meanT(const T &eta, const T &z) {
 }
 template <class T>
 T centered_logU(const T &eta, const T &z, const T &q, const T &d) {
-  CppAD::vector<T> x(5);
+  CppAD::vector<T> x(3);
   x[0] = eta;
   x[1] = z;
-  x[2] = q;
-  x[3] = d;
-  x[4] = T(0);
-  return sfacross_centered_logU_atomic(x)[0];
+  x[2] = T(0);
+  T base = sfacross_centered_logU_atomic(x)[0];
+  // The quadrature depends only on eta and z.
+  // Select before squaring to avoid overflow in the unused tail branch.
+  T zl = CppAD::CondExpLt(z, T(0), z, T(0));
+  T dl = CppAD::CondExpLt(z, T(0), d, T(0));
+  T qr = CppAD::CondExpLt(z, T(0), T(0), q);
+  return base - dl * zl - (dl * dl + qr * qr) / T(2);
 }
 template <class T> T logD(const T &eta, const T &z) {
   return logU(eta, z) - T(.25) * z * z;

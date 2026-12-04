@@ -43,7 +43,10 @@ inline double relative(double r, double p, double t0) {
   return -p * (e - r) - .5 * u * u;
 }
 inline double boundary(double p, double t0, bool right) {
-  double outside = (right ? 1 : -1) / std::hypot(std::sqrt(p), t0);
+  // A small order gives a huge reciprocal-curvature guess.
+  // Bracket from a bounded distance before refining the tail boundary.
+  double step = std::min(1., 1 / std::hypot(std::sqrt(p), t0));
+  double outside = right ? step : -step;
   while (relative(outside, p, t0) > -50 && std::abs(outside) < 1e12)
     outside *= 2;
   double inside = 0;
@@ -55,6 +58,15 @@ inline double boundary(double p, double t0, bool right) {
       inside = mid;
   }
   return outside;
+}
+// Reject excessive work before converting a floating count to an integer.
+inline int panel_count(double span, double width) {
+  if (!std::isfinite(span) || !std::isfinite(width) || span < 0 || width <= 0)
+    return -1;
+  double count = std::max(1., std::ceil(span / width));
+  if (!std::isfinite(count) || count > 256)
+    return -1;
+  return static_cast<int>(count);
 }
 template <class T> struct Result {
   T logvalue, mean_t;
@@ -85,6 +97,10 @@ Result<T> integral(T eta, T z, T q, T d, bool centered, bool moments,
   T t0 = zv >= 0 ? p / (disc / T(2) + z / T(2)) : disc / T(2) - z / T(2);
   T y0 = log(t0);
   double tv = value(t0);
+  if (!(tv > 0) || !std::isfinite(tv)) {
+    out.logvalue = T(NAN);
+    return out;
+  }
   // Divide the entire integral by this fixed measure and restore its log.
   // This avoids underflow of an otherwise well-resolved mode of width 1/t0.
   double log_measure = -std::log(std::max(1., tv)),
@@ -115,7 +131,11 @@ Result<T> integral(T eta, T z, T q, T d, bool centered, bool moments,
   T lower = value(la - y0) > left ? T(la - y0) : T(left), upper = T(right);
   double panel_width = std::min(.75, 3 / std::hypot(std::sqrt(pv), tv));
   double span = value(upper - lower);
-  int panels = std::max(1, static_cast<int>(std::ceil(span / panel_width)));
+  int panels = panel_count(span, panel_width);
+  if (panels < 0) {
+    out.logvalue = T(NAN);
+    return out;
+  }
   T width = (upper - lower) / T(panels), half = width / T(2);
   for (int j = 0; j < panels; ++j) {
     T mid = lower + (T(j) + T(.5)) * width;

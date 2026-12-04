@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include "pcf_centered_internal.h"
 
 namespace pcf_hybrid_rcpp {
 
@@ -213,8 +214,9 @@ inline int integrate_panels(Sums &s, double lower, double upper,
                             double y0) {
   if (!(upper > lower))
     return 0;
-  const int panels =
-      std::max(1, static_cast<int>(std::ceil((upper - lower) / panel_width)));
+  const int panels = sfar_pcf::panel_count(upper - lower, panel_width);
+  if (panels < 0)
+    return -1;
   const double width = (upper - lower) / panels;
   for (int j = 0; j < panels; ++j) {
     const double lo = lower + j * width;
@@ -231,7 +233,7 @@ inline int integrate_panels(Sums &s, double lower, double upper,
 }
 
 inline double find_left_u(double p, double t0, double target) {
-  double lo = -1.0 / std::hypot(std::sqrt(p), t0);
+  double lo = -std::min(1., 1.0 / std::hypot(std::sqrt(p), t0));
   while (log_relative(lo, p, t0) > -target && lo > -1.0e12)
     lo *= 2.0;
   double hi = 0.0;
@@ -249,7 +251,7 @@ inline double find_left_u(double p, double t0, double target) {
 }
 
 inline double find_right_u(double p, double t0, double target) {
-  double hi = 1.0 / std::hypot(std::sqrt(p), t0);
+  double hi = std::min(1., 1.0 / std::hypot(std::sqrt(p), t0));
   while (log_relative(hi, p, t0) > -target && hi < 700.0)
     hi *= 2.0;
   double lo = 0.0;
@@ -308,6 +310,8 @@ evaluate(double nu, double x, double panel_width, double tail_log_drop,
   Sums numerical;
   out.nodes =
       integrate_panels<LEVEL>(numerical, lower, upper, local_width, p, t0, y0);
+  if (out.nodes < 0)
+    return out;
 
   // The numerical interval starts at t=a, so these combinations are
   // well-conditioned even as p tends to zero.
@@ -420,6 +424,8 @@ Rcpp::DataFrame vectorized(Rcpp::NumericVector nu, Rcpp::NumericVector x,
   const double trigamma_p1 =
       (scalar_order && LEVEL >= 2) ? R::trigamma(scalar_p + 1.0) : NA_REAL;
   for (int i = 0; i < n; ++i) {
+    if ((i & 63) == 0)
+      Rcpp::checkUserInterrupt();
     const double nui = nu[i % nu.size()], xi = x[i % x.size()];
     const Result z =
         evaluate<LEVEL>(nui, xi, panel_width, tail_log_drop, series_terms,
@@ -471,6 +477,8 @@ Rcpp::List likelihood_vector(double log_p, Rcpp::NumericVector x,
   const double tg = LEVEL >= 2 ? R::trigamma(p + 1.0) : NA_REAL;
   Rcpp::NumericVector A(n), Aeta(n), Ax(n), Aetaeta(n), Axeta(n), Axx(n);
   for (int i = 0; i < n; ++i) {
+    if ((i & 63) == 0)
+      Rcpp::checkUserInterrupt();
     const Result z = evaluate<LEVEL>(-p, x[i], panel_width, tail_log_drop,
                                      series_terms, lg, dg, tg);
     A[i] = z.A;
@@ -548,7 +556,6 @@ Rcpp::List sfa_native::pcf_logU_likelihood_hybrid_cpp(
 // q and d=q-z must be formed
 // analytically by the caller;
 // subtracting rounded q-z defeats the tail fix.
-#include "pcf_centered_internal.h"
 #include "pcf_dual_internal.h"
 Rcpp::List sfa_native::pcf_centered_likelihood_cpp(double log_p,
                                                    Rcpp::NumericVector z,
@@ -561,21 +568,24 @@ Rcpp::List sfa_native::pcf_centered_likelihood_cpp(double log_p,
   Rcpp::NumericVector A(n), Ae(n), Az(n), Aq(n), Ad(n);
   using sfar_pcf_native::Dual;
   for (int i = 0; i < n; ++i) {
+    if ((i & 63) == 0)
+      Rcpp::checkUserInterrupt();
+    const bool left = z[i] < 0;
     if (gradient) {
       sfar_pcf::Result<Dual> r = sfar_pcf::integral<Dual>(
-          Dual::variable(log_p, 0), Dual::variable(z[i], 1),
-          Dual::variable(q[i], 2), Dual::variable(d[i], 3), true, false,
-          sfar_pcf_native::Value());
+          Dual::variable(log_p, 0), Dual::variable(z[i], 1), Dual(0), Dual(0),
+          left, false, sfar_pcf_native::Value());
       A[i] = r.logvalue.v;
       Ae[i] = r.logvalue.g[0];
-      Az[i] = r.logvalue.g[1];
-      Aq[i] = r.logvalue.g[2];
-      Ad[i] = r.logvalue.g[3];
+      Az[i] = r.logvalue.g[1] - (left ? d[i] : 0);
+      Aq[i] = left ? 0 : -q[i];
+      Ad[i] = left ? -z[i] - d[i] : 0;
     } else {
-      A[i] = sfar_pcf::integral<double>(log_p, z[i], q[i], d[i], true, false,
+      A[i] = sfar_pcf::integral<double>(log_p, z[i], 0, 0, left, false,
                                         sfar_pcf_native::Value())
                  .logvalue;
     }
+    A[i] -= left ? d[i] * z[i] + .5 * d[i] * d[i] : .5 * q[i] * q[i];
   }
   return Rcpp::List::create(Rcpp::Named("logvalue") = A,
                             Rcpp::Named("Aeta") = Ae, Rcpp::Named("Az") = Az,
