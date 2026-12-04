@@ -9,6 +9,7 @@
 \alias{vcov.sfaselectioncross}
 \alias{vcov.sfaendocross}
 \alias{vcov.sfametacross}
+\alias{vcov.sfabiecross}
 \title{Extract the frontier covariance matrix}
 \usage{
 \method{vcov}{sfacross}(object, extraPar = FALSE, ...)
@@ -33,6 +34,8 @@
   source = c("default", "conditional", "paper", "bootstrap"),
   ...
 )
+
+\method{vcov}{sfabiecross}(object, extraPar = FALSE, ...)
 }
 \arguments{
 \item{object}{A fitted stochastic frontier or its summary.
@@ -122,6 +125,13 @@ Regressors are held fixed.
 An indefinite covariance remains available for diagnosis, with the relevant
 warnings.
 }
+\section{Bounded inefficiency}{
+
+Bounded fits return the full joint covariance of parent and bound
+coefficients.
+Their \code{extraPar} scale combinations are not defined.
+}
+
 \examples{
 
 # Using data on Spanish dairy farms

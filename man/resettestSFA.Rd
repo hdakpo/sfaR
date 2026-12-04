@@ -25,8 +25,9 @@ resettestSFA(
 two, default \code{2:3}.}
 
 \item{calibration}{\code{"auto"}, \code{"bootstrap"}, \code{"chisq"}, or \code{"none"}.
-Auto uses the null parametric bootstrap for no inefficiency and chi-squared
-calibration for supported regular nested restrictions.
+Auto uses chi-squared calibration for regular finite restrictions.
+It uses a restricted-null parametric bootstrap for no inefficiency,
+registered singular embeddings and embedded nulls on optimizer bounds.
 No universal chi-squared mixture is assigned across the nineteen families.}
 
 \item{B}{Number of null bootstrap replications, default 199.
@@ -43,7 +44,8 @@ Choose a progressr handler to display a progress bar.}
 
 \item{refitControl}{Named numerical sfacross controls, such as \code{method},
 \code{optimSequence}, \code{itermax}, \code{gradtol}, \code{intRule}, or \code{Nodes}.
-Equations, distributions, weights and orientation cannot be changed here.}
+Equations, distributions, parameter bounds, weights and orientation cannot
+be changed here.}
 
 \item{checkAccuracy}{Compare numerical densities with a finer deterministic
 quadrature at the final estimates, default \code{TRUE}.}
@@ -92,7 +94,8 @@ resettestSFA(fit, calibration = "bootstrap", B = 999,
 }
 }
 \references{
-Ramsey, J.B. (1969). Tests for specification errors in classical linear
+Ramsey, J.B. (1969).
+Tests for specification errors in classical linear
 least-squares regression analysis.
 \emph{Journal of the Royal Statistical Society, Series B},
 \bold{31}, 350--371.

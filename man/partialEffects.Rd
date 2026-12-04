@@ -8,6 +8,7 @@
 \alias{partialEffects.default}
 \alias{partialEffects.sfaendocross}
 \alias{partialEffects.sfametacross}
+\alias{partialEffects.sfabiecross}
 \title{Partial effects with respect to original covariates}
 \usage{
 partialEffects(
@@ -110,6 +111,21 @@ partialEffects(
   target = "meta_u",
   metaControl = list()
 )
+
+\method{partialEffects}{sfabiecross}(
+  object,
+  newData = NULL,
+  ...,
+  variables = NULL,
+  scale = c("variable", "design"),
+  type = NULL,
+  combine = "none",
+  total = TRUE,
+  details = FALSE,
+  step = .Machine$double.eps^(1/5),
+  tolerance = 1e-05,
+  bound = NULL
+)
 }
 \arguments{
 \item{object}{A fitted single-frontier, mixture, endogenous-frontier or
@@ -188,6 +204,11 @@ It controls the differentiation path, not re-estimation of coefficients.}
 metafrontier effects.
 The default empty list reuses the fitted settings.
 Coefficients and common draws are held fixed across the perturbations.}
+
+\item{bound}{A positive fixed scalar, a vector in original data order, or
+a one-sided formula for the log bound, with an intercept.
+The default \code{~1} estimates a common bound.
+For a fixed vector, supply bounds again for explicit prediction data.}
 }
 \value{
 In variable mode, a data frame in input row order, with columns
@@ -309,6 +330,13 @@ The \code{rowLocal} attribute records the route.
 Two-resolution agreement is a numerical diagnostic, not a proof of
 differentiability at a change of active technology or envelope constraints.
 }
+\section{Bounded inefficiency}{
+
+Bounded-model effects include derivatives through an estimated log-bound
+equation, along with selected parent and frontier paths.
+Fixed numeric bounds are held fixed.
+}
+
 \examples{
 \dontrun{
 fit <- sfacross(y ~ x + I(x^2) + x:z, uhet = ~ x, data = d)

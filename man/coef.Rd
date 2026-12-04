@@ -15,6 +15,8 @@
 \alias{coef.summary.sfaendocross}
 \alias{coef.sfametacross}
 \alias{coef.summary.sfametacross}
+\alias{coef.sfabiecross}
+\alias{coef.summary.sfabiecross}
 \title{Extract coefficients of stochastic frontier models}
 \usage{
 \method{coef}{sfacross}(object, extraPar = FALSE, ...)
@@ -40,6 +42,10 @@
 \method{coef}{sfametacross}(object, stage = c("groups", "meta", "all"), group = NULL, ...)
 
 \method{coef}{summary.sfametacross}(object, stage = c("groups", "meta"), group = NULL, ...)
+
+\method{coef}{sfabiecross}(object, extraPar = FALSE, ...)
+
+\method{coef}{summary.sfabiecross}(object, ...)
 }
 \arguments{
 \item{object}{A fitted frontier or its summary.}
@@ -110,6 +116,13 @@ Mixture quantities have a class-number suffix.
 Added names that collide with coefficient names are prefixed \code{derived_} and
 made unique.
 }
+\section{Bounded inefficiency}{
+
+Bounded-frontier coefficients follow the parent layout, followed by log-bound
+coefficients.
+Use predictions for bounded moments rather than \code{extraPar = TRUE}.
+}
+
 \examples{
 
 \dontrun{

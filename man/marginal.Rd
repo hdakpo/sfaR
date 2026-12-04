@@ -9,6 +9,7 @@
 \alias{marginal.sfaselectioncross}
 \alias{marginal.sfaendocross}
 \alias{marginal.sfametacross}
+\alias{marginal.sfabiecross}
 \title{Marginal effects of the inefficiency drivers in stochastic frontier models}
 \usage{
 \method{marginal}{sfacross}(
@@ -55,6 +56,8 @@
   stage = c("groups", "meta"),
   group = NULL
 )
+
+\method{marginal}{sfabiecross}(object, newData = NULL, type = c("frontier", "conditional"), ...)
 }
 \arguments{
 \item{object}{A fitted single-frontier, mixture, selection,
@@ -206,6 +209,13 @@ column suffixes \verb{_r1} and \verb{_r0} and \code{NA} outside the relevant reg
 They do not differentiate selection probabilities or selected-conditional
 posterior moments.
 }
+\section{Bounded inefficiency}{
+
+For bounded fits, design effects include the estimated bound equation.
+Fixed numeric bounds remain fixed.
+Use \code{partialEffects()} for transformed original covariates.
+}
+
 \examples{
 
 \dontrun{

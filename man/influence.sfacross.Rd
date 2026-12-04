@@ -64,7 +64,8 @@ Choose a progressr handler to display a progress bar.}
 
 \item{refitControl}{Named numerical sfacross controls, such as \code{method},
 \code{optimSequence}, \code{itermax}, \code{gradtol}, \code{intRule}, or \code{Nodes}.
-Equations, distributions, weights and orientation cannot be changed here.}
+Equations, distributions, parameter bounds, weights and orientation cannot
+be changed here.}
 
 \item{checkAccuracy}{Compare numerical densities with a finer deterministic
 quadrature at the final estimates, default \code{TRUE}.}

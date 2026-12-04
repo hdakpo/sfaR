@@ -44,8 +44,9 @@ inefficiency.
 When supplied, \code{object} is the restricted model.}
 
 \item{calibration}{\code{"auto"}, \code{"bootstrap"}, \code{"chisq"}, or \code{"none"}.
-Auto uses the null parametric bootstrap for no inefficiency and chi-squared
-calibration for supported regular nested restrictions.
+Auto uses chi-squared calibration for regular finite restrictions.
+It uses a restricted-null parametric bootstrap for no inefficiency,
+registered singular embeddings and embedded nulls on optimizer bounds.
 No universal chi-squared mixture is assigned across the nineteen families.}
 
 \item{B}{Number of null bootstrap replications, default 199.
@@ -62,7 +63,8 @@ Choose a progressr handler to display a progress bar.}
 
 \item{refitControl}{Named numerical sfacross controls, such as \code{method},
 \code{optimSequence}, \code{itermax}, \code{gradtol}, \code{intRule}, or \code{Nodes}.
-Equations, distributions, weights and orientation cannot be changed here.}
+Equations, distributions, parameter bounds, weights and orientation cannot
+be changed here.}
 
 \item{checkAccuracy}{Compare numerical densities with a finer deterministic
 quadrature at the final estimates, default \code{TRUE}.}
@@ -85,12 +87,16 @@ Other arguments must be named.}
 An object inheriting \code{sfaDiagnostic} and \code{htest}, with the statistic,
 p-value, reference distribution, reasons for unavailable inference, reference
 fits, accuracy records and any bootstrap job diagnostics.
+Two-fit results also contain \code{nesting}, including the mapping Jacobian,
+rank, nominal restrictions, null geometry, density check and calibration,
+and the larger model's attempted starts.
 A computable statistic is retained when a p-value is unavailable.
 }
 \description{
 Compare a fitted frontier with its Gaussian no-inefficiency limit, or compare
 a restricted frontier with a larger, nested specification.
-All nineteen inefficiency families support the Gaussian-null bootstrap.
+All nineteen families support the Gaussian-null comparison, subject to the
+parameter-domain and numerical checks below.
 }
 \details{
 The statistic is twice the unrestricted minus restricted log likelihood.
@@ -101,12 +107,17 @@ These tests assume independent observations.
 They do not account for earlier selection of the distribution or regressors.
 
 With one fit, the null retains the frontier and noise equations.
-Constant noise gives OLS coefficients and the maximum-likelihood variance,
+With no coefficient bounds, constant noise gives OLS coefficients and the
+maximum-likelihood variance,
 rather than the residual-degrees-of-freedom estimate.
 Heteroscedastic noise is estimated by Gaussian ML with the original \code{vhet}.
+The Gaussian null retains declared frontier and noise coefficient bounds.
+Its convergence check uses the feasible projected score when bounds bind.
 The model must admit zero inefficiency in its closure.
 This implementation checks for a constant in the scale design, or the
 location design for lognormal inefficiency.
+The corresponding constant shift must be unbounded toward zero inefficiency.
+Normal location parameters must also admit zero for the checked closure.
 Zero inefficiency is generally a boundary with unidentified nuisance
 parameters, so ordinary degrees-of-freedom subtraction is inappropriate.
 Bootstrap samples come from this restricted Gaussian model.
@@ -114,19 +125,96 @@ Both the Gaussian and frontier models are re-estimated on each sample.
 The Gaussian limit is included explicitly as a candidate in the alternative
 closure, permitting an LR statistic of zero without requiring an invertible
 interior frontier Hessian.
-Weak Gaussian-boundary refits receive an additional Newton polishing stage,
+Weak Gaussian-boundary refits receive an additional polishing stage,
 with both attempts recorded.
+Bounded fits retain their constraints in an nlminb retry;
+unbounded fits use a Newton stage.
 Material optimization failures remain failed jobs.
 
-With two fits, supported restrictions are nested design spaces within the
-same family and scaling specification, or half-normal within ordinary
-truncated-normal.
-Other cross-family restrictions need an explicit parameter mapping and are
-rejected, even when the distribution labels suggest a special case.
-Chi-squared calibration assumes correct specification, identification and
-regular interior estimates.
-Null bootstrap calibration is also available for these supported pairs.
-It simulates from the restricted fit and refits both models.
+With two fits, the shared registry supports finite embeddings between
+distributions, as listed by \code{\link{nestingSFA}}, and nested equations
+within one distribution and scaling specification.
+Scale transformations and restrictions on location, shape and scaling
+parameters are applied on the package's native estimation coordinates.
+Predictor-space containment, full restricted-model embedding rank, local
+feasibility within the recorded optimizer and kernel bounds, and the exact
+embedded observation likelihood are checked before a test is reported.
+A finite fitted point is not sufficient when the declared likelihood domain
+permits an unbounded zero-noise singularity.
+Gamma shapes below one, Weibull shapes below one, Nakagami shapes below
+one-half, generalized-gamma \code{d} below one and beta-exponential \code{a} below one
+give singular prior densities at zero.
+With a free frontier intercept, a vanishing noise variance can then make
+the unrestricted likelihood unbounded at a support observation.
+These domains require a declared positive noise-variance floor, unless
+recorded shape bounds exclude the singular endpoint behavior.
+Lognormal and GB2 comparisons conservatively require the positive-noise
+condition because of additional joint scale/shape collapse directions.
+For heterogeneous noise, the full coefficient box must give a finite lower
+bound for every retained log-variance predictor.
+A noise bound is never added silently.
+Declare it in each model's bounded optimizer stages, using the corresponding
+native coefficient positions.
+Results retain finite local criteria but withhold inference when this
+sufficient domain check fails, including for a one-fit Gaussian-null test.
+\code{domainChecks} explains the condition.
+These guards do not establish global uniqueness or rule out every possible
+degeneracy in an arbitrary model specification.
+
+Numeric bounds must admit the embedded null;
+theoretical family nesting does not override those bounds.
+No mapped coefficient is silently clipped to make it feasible.
+If the initial embedded density check fails numerically, the comparison
+retries numerical fits by DE with the mapped null as a full-model start.
+An explicitly requested non-DE rule is preserved and instead gives an error.
+The original full-model parameters remain an additional search start, and
+\code{integrationFallback} records the changed rules and refitting conditions.
+Any reported LR then concerns the returned reference fits.
+A failed retry still prevents the comparison.
+Requested final accuracy checks allow up to two quadrature refits.
+Gaussian orders are doubled, while DE halves its spacing and extends the
+window.
+The ordinary optimizer then refits that explicitly finer DE likelihood.
+These attempts are stored in \code{accuracyRefits}.
+A remaining accuracy failure still withholds inference.
+
+Chi-squared calibration requires regular interior estimates and a regular
+embedded null under correct specification and identification.
+The parameter-count difference is used only after the embedding rank check.
+Half-normal within folded-normal is singular at zero location.
+Exponential within beta-exponential is also singular because the beta rate
+shape and scale confound under \code{a = 1}.
+These pairs use bootstrap by default and reject \code{calibration = "chisq"}.
+They retain a nominal parameter-count difference as metadata, without
+labeling it as chi-squared degrees of freedom.
+
+Bootstrap samples come from the fitted restricted model.
+Both models are re-estimated on each sample, and the exact null mapping is
+rebuilt for its newly fitted parameters.
+The larger model is fitted from its saved and embedded null starts.
+Singular cases add displaced folded-location or beta-shape profiles to
+search beyond flat native null coordinates.
+Starts, captured conditions, selected attempts and failures are retained.
+A higher unverified criterion prevents a lower verified fit from supplying
+a p-value.
+Regular restricted-model checks remain required for the observed sample.
+Bootstrap refits may attain declared constraints when their feasible score
+and curvature checks pass.
+A stationary, feasible fit whose backend failed receives one recorded
+restart, with an objective tolerance no tighter than \eqn{10^{-10}}.
+Score and curvature tolerances remain unchanged.
+At a registered singular alternative, finite feasible stationary fits do not
+need an invertible full native Hessian for this bootstrap LR calculation.
+This relaxation does not apply to chi-squared inference or to arbitrary
+unrelated optimizer failures.
+The bootstrap depends on the specified null, the fitted numerical domains
+and successful optimization;
+it is not a universal correction for nonidentification or misspecification.
+
+Recognized distribution limits are reported separately by \code{nestingSFA()}.
+They are rejected as two-fit LR comparisons because an infinite parameter
+cannot be embedded exactly in the current finite numerical model.
+A shared fixed-shape intersection also does not establish family nesting.
 
 Stored data and trained transformation bases are used for refitting.
 Initialization and optimizer output are captured in job records.
@@ -156,6 +244,7 @@ frontier function: A Monte Carlo analysis.
 \emph{Journal of Productivity Analysis}, \bold{6}, 247--268.
 }
 \seealso{
-\code{\link{resettestSFA}}, \code{\link{vuongtestSFA}},
+\code{\link{nestingSFA}}, \code{\link{resettestSFA}},
+\code{\link{vuongtestSFA}},
 \code{\link{influence.sfacross}}
 }

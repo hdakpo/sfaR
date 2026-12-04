@@ -51,6 +51,8 @@ Ordinary and mixture fitters additionally accept \code{log_mu_bounds} and
 \code{log_P_bounds}, each defaulting to \code{c(-20, 20)}.
 These are numerical limits for the log Nakagami and Gamma shapes.
 They retain their existing family-specific meaning.
+PCF checks these limits before entering the AD objective or derivatives.
+An out-of-range trial is rejected without constructing a quadrature grid.
 Endogeneity additionally accepts \code{warmStart = TRUE}, controlling the
 conditional pilot when joint-ML starting values are generated automatically.
 Its existing optimizer-only \code{control$seed} override remains supported;

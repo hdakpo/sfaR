@@ -74,6 +74,10 @@ The original estimates and conditional intervals for latent inefficiency
 remain available.
 }
 \details{
+Bounded frontiers support pairs and parametric resampling.
+Fixed bounds remain attached to records, while estimated bound equations
+are refitted with their trained bases.
+Parametric draws use the normalized bounded prior.
 Pairs bootstrap resamples complete positive-weight records.
 Metafrontiers resample within observed groups.
 Two-step estimators refit all stages;

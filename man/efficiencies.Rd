@@ -9,6 +9,7 @@
 \alias{efficiencies.sfaselectioncross}
 \alias{efficiencies.sfaendocross}
 \alias{efficiencies.sfametacross}
+\alias{efficiencies.sfabiecross}
 \title{Conditional inefficiency and efficiency estimates}
 \usage{
 \method{efficiencies}{sfacross}(object, level = 0.95, newData = NULL, ...)
@@ -22,6 +23,15 @@
 \method{efficiencies}{sfaendocross}(object, level = 0.95, newData = NULL, ...)
 
 \method{efficiencies}{sfametacross}(object, level = 0.95, newData = NULL, metaControl = list(), ...)
+
+\method{efficiencies}{sfabiecross}(
+  object,
+  level = 0.95,
+  newData = NULL,
+  details = FALSE,
+  bound = NULL,
+  ...
+)
 }
 \arguments{
 \item{object}{A fitted stochastic-frontier object.}
@@ -55,6 +65,11 @@ metafrontier evaluation.
 The default empty list reuses the fitted settings.
 Overrides affect evaluation only;
 group coefficients are held fixed.}
+
+\item{bound}{A positive fixed scalar, a vector in original data order, or
+a one-sided formula for the log bound, with an intercept.
+The default \code{~1} estimates a common bound.
+For a fixed vector, supply bounds again for explicit prediction data.}
 }
 \value{
 A data frame with one row per requested observation.
@@ -173,6 +188,13 @@ they do not impute counterfactual inefficiency.
 Their probit indices are aligned with the selected frontier rows and
 recomputed for \code{newData}.
 }
+\section{Bounded inefficiency}{
+
+Bounded fits return posterior mean and variance, equal-tail intervals and,
+for log frontiers, JLMS and BC measures with their support floor.
+These latent intervals differ from bootstrap sampling intervals.
+}
+
 \examples{
 
 \dontrun{

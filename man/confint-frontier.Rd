@@ -7,6 +7,7 @@
 \alias{confint.sfaselectioncross}
 \alias{confint.sfabootstrap}
 \alias{confint-frontier}
+\alias{confint.sfabiecross}
 \title{Confidence intervals for frontier coefficients and collected statistics}
 \usage{
 \method{confint}{sfacross}(
@@ -62,6 +63,14 @@
   statistic = "coefficients",
   method = "percentile",
   scale = "estimation"
+)
+
+\method{confint}{sfabiecross}(
+  object,
+  parm = NULL,
+  level = 0.95,
+  scale = c("estimation", "natural"),
+  ...
 )
 }
 \arguments{

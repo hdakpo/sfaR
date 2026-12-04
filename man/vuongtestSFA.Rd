@@ -45,7 +45,8 @@ Choose a progressr handler to display a progress bar.}
 
 \item{refitControl}{Named numerical sfacross controls, such as \code{method},
 \code{optimSequence}, \code{itermax}, \code{gradtol}, \code{intRule}, or \code{Nodes}.
-Equations, distributions, weights and orientation cannot be changed here.}
+Equations, distributions, parameter bounds, weights and orientation cannot
+be changed here.}
 
 \item{checkAccuracy}{Compare numerical densities with a finer deterministic
 quadrature at the final estimates, default \code{TRUE}.}
@@ -86,7 +87,10 @@ subtracted from the numerator.
 Positive values favor \code{object} and negative values favor \code{alternative}.
 Two-sided and directional normal-reference p-values are returned.
 A failed distinguishability gate leaves the directional p-values unavailable.
-Known nested design specifications are directed to \code{lrtestSFA()} instead.
+Recognized nesting relationships use the same registry as \code{lrtestSFA()}.
+Their directional normal p-values are withheld.
+Finite supported mappings are directed to the LR interface.
+Limiting relationships still require their own boundary theory.
 Related families are flagged because different labels do not imply disjoint
 density classes.
 Unknown overlap is handled by the distinguishability gate, conditional on
@@ -111,12 +115,14 @@ vuongtestSFA(a, b, correction = "BIC")
 }
 }
 \references{
-Vuong, Q.H. (1989). Likelihood ratio tests for model selection and
+Vuong, Q.H. (1989).
+Likelihood ratio tests for model selection and
 non-nested hypotheses.
 \emph{Econometrica}, \bold{57}, 307--333.
 \doi{10.2307/1912557}.
 
-Lai, H.P. and Huang, C.J. (2010). Likelihood ratio tests for model selection
+Lai, H.P. and Huang, C.J. (2010).
+Likelihood ratio tests for model selection
 of stochastic frontier models.
 \emph{Journal of Productivity Analysis}, \bold{34}, 3--13.
 \doi{10.1007/s11123-009-0160-8}.

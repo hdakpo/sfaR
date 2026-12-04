@@ -5,6 +5,7 @@
 \alias{predict.sfalcmcross}
 \alias{predict.sfamixturecross}
 \alias{predict.sfametacross}
+\alias{predict.sfabiecross}
 \title{Predict from frontier mixtures, selection models and metafrontiers}
 \usage{
 \method{predict}{sfalcmcross}(
@@ -36,6 +37,15 @@
   newData = newdata,
   level = 0.95,
   metaControl = list(),
+  ...
+)
+
+\method{predict}{sfabiecross}(
+  object,
+  newdata = NULL,
+  type = c("efficiency", "bound", "frontier", "response", "log_density", "moments"),
+  newData = newdata,
+  bound = NULL,
   ...
 )
 }
@@ -76,6 +86,11 @@ The default is \code{FALSE}.
 metafrontier predictions.
 The default empty list reuses the fitted settings.
 No group model is refitted.}
+
+\item{bound}{A positive fixed scalar, a vector in original data order, or
+a one-sided formula for the log bound, with an intercept.
+The default \code{~1} estimates a common bound.
+For a fixed vector, supply bounds again for explicit prediction data.}
 }
 \value{
 A named numeric or integer vector, a matrix, or an efficiency data
@@ -193,6 +208,13 @@ The Huang closure reference never replaces the retained finite fitted
 frontier.
 Prediction holds the estimated coefficients fixed.
 Use \code{bootstrapSFA()} to collect sampling intervals for a prediction target.
+}
+
+\section{Bounded inefficiency}{
+
+Bounded fits additionally provide \code{type = "bound"} and \code{"moments"}.
+Their response means and prior moments use the normalized bounded law.
+Pass row-specific \code{bound} values for explicit prediction data when required.
 }
 
 \examples{

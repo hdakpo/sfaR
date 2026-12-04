@@ -44,6 +44,10 @@ Generate responses with the fitted inefficiency family and model dependence
 structure, conditional on observed regressors or instruments.
 }
 \details{
+Bounded frontiers support pairs and parametric resampling.
+Fixed bounds remain attached to records, while estimated bound equations
+are refitted with their trained bases.
+Parametric draws use the normalized bounded prior.
 All nineteen single-frontier families and exact-zero mixture branches are
 supported.
 Mixture membership is sampled from prior probabilities.

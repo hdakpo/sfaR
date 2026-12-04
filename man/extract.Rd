@@ -9,6 +9,7 @@
 \alias{extract.sfaselectioncross}
 \alias{extract.sfaendocross}
 \alias{extract.sfametacross}
+\alias{extract.sfabiecross}
 \title{Export frontier estimates to texreg}
 \usage{
 extract.sfacross(model, ...)
@@ -28,6 +29,8 @@ extract.sfametacross(
   source = c("default", "conditional", "paper", "bootstrap"),
   ...
 )
+
+extract.sfabiecross(model, ...)
 }
 \arguments{
 \item{model}{A fitted \code{sfacross}, \code{sfamixturecross}, \code{sfaselectioncross},
