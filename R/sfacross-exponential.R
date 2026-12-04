@@ -1,96 +1,162 @@
 ################################################################################
-#                                                                              #
-# R internal functions for the sfaR package                                    #
-#                                                                              #
+#
+# R internal functions for the sfaR package
+#
 ################################################################################
 
-#------------------------------------------------------------------------------#
-# Data: Cross sectional data & Pooled data                                     #
-# Model: Standard Stochastic Frontier Analysis                                 #
-# Convolution: exponential - normal                                            #
-#------------------------------------------------------------------------------#
+#-------------------------------------------------------------------------------
+# Data: Cross sectional data & Pooled data
+# Model: Standard Stochastic Frontier Analysis
+# Convolution: exponential - normal
+#-------------------------------------------------------------------------------
+
+#-------------------------------------------------------------------------------
+# Model and notation
+# Y_i denotes the response on the modeled formula scale.
+# Distribution statements are conditional on the model covariates.
+# Y_i = x_i' beta + V_i - S*U_i, with U_i and V_i independent.
+# V_i ~ N(0, sigma_v_i^2).
+# S = 1 gives production/profit orientation and S = -1 gives cost orientation.
+
+# Distribution and parameterization
+# Observation indices are omitted in the distribution formulas.
+# The density is given for u > 0 and is zero for u < 0.
+# Values at individual endpoints do not affect the distribution.
+# f_U(u) = exp(-u/sigma_u)/sigma_u, with sigma_u > 0.
+# sigma_u is both the mean and standard deviation of U.
+# Its rate is 1/sigma_u.
+
+# Moments and special cases
+# E[U] = sigma_u.
+# Var(U) = sigma_u^2.
+# This is gamma at P = 1 or Weibull at k = 1, using the same scale.
+
+# Links and parameter order
+# Wu_i = uHvar[i, ] %*% delta, Wv_i = vHvar[i, ] %*% phi.
+# sigma_u_i = exp(Wu_i/2), sigma_v_i = exp(Wv_i/2).
+# Parameter order: beta, delta, phi.
+#-------------------------------------------------------------------------------
 
 # Log-likelihood ----------
-#' log-likelihood for exponential-normal distribution
-#' @param parm all parameters to be estimated
-#' @param nXvar number of main variables (inputs + env. var)
-#' @param nuZUvar number of Zu variables
-#' @param nvZVvar number of Zv variables
-#' @param uHvar matrix of Zu variables
-#' @param vHvar matrix of Zv variables
-#' @param Yvar vector of dependent variable
-#' @param Xvar matrix of main variables
-#' @param wHvar vector of weights (weighted likelihood)
-#' @param S integer for cost/prod estimation
-#' @noRd
-cexponormlike <- function(parm, nXvar, nuZUvar, nvZVvar, uHvar,
-  vHvar, Yvar, Xvar, wHvar, S) {
-  beta <- parm[1:(nXvar)]
-  delta <- parm[(nXvar + 1):(nXvar + nuZUvar)]
-  phi <- parm[(nXvar + nuZUvar + 1):(nXvar + nuZUvar + nvZVvar)]
-  Wu <- as.numeric(crossprod(matrix(delta), t(uHvar)))
-  Wv <- as.numeric(crossprod(matrix(phi), t(vHvar)))
-  epsilon <- Yvar - as.numeric(crossprod(matrix(beta), t(Xvar)))
-  ll <- (-Wu/2 + log(pnorm(-S * epsilon/sqrt(exp(Wv)) - sqrt(exp(Wv)/exp(Wu)))) +
-    S * epsilon/sqrt(exp(Wu)) + exp(Wv)/(2 * exp(Wu)))
-  return(ll * wHvar)
+# log-likelihood for exponential-normal distribution
+cexponormlike <- function(
+  parm,
+  nXvar,
+  nuZUvar,
+  nvZVvar,
+  Yvar,
+  Xvar,
+  uHvar,
+  vHvar,
+  wHvar,
+  S,
+  gradient = TRUE
+) {
+  # Parameters
+  beta <- parm[seq_len(nXvar)]
+  delta <- parm[nXvar + seq_len(nuZUvar)]
+  phi <- parm[nXvar + nuZUvar + seq_len(nvZVvar)]
+  # Intermediate operations for log-likelihood
+  Wu <- drop(uHvar %*% delta)
+  Wv <- drop(vHvar %*% phi)
+  epsilon <- Yvar - drop(Xvar %*% beta)
+  inv_sigma_u <- exp(-0.5 * Wu)
+  inv_sigma_v <- exp(-0.5 * Wv)
+  sigma_ratio <- inv_sigma_u / inv_sigma_v # = sigma_v / sigma_u, saves an exp()
+  eps_su <- S * epsilon * inv_sigma_u
+  eps_sv <- S * epsilon * inv_sigma_v
+  z <- -eps_sv - sigma_ratio
+  log_Phi_z <- pnorm(z, log.p = TRUE)
+  lg_z <- .lg_pnorm(z, log_Phi_z) # 0.5 * z^2 + log Phi(z), stable in the tail
+  sigma_ratio_sq <- sigma_ratio^2
+  # Observations log-likelihood Two algebraically identical forms.
+  # For z >= 0 the direct form has no cancellation;
+  # for z < 0 the log_Phi_z term is large and negative while eps_su + 0.5 *
+  # sigma_ratio_sq is large and positive, so we use the
+  # rearrangement eps_su + 0.5 * sigma_ratio_sq + log Phi(z) = lg_z - 0.5 *
+  # eps_sv^2.
+  ll_core <- log_Phi_z + eps_su + 0.5 * sigma_ratio_sq
+  neg <- z < 0
+  if (any(neg)) {
+    ll_core[neg] <- lg_z[neg] - 0.5 * eps_sv[neg]^2
+  }
+  ll <- -0.5 * Wu + ll_core
+  if (!gradient) {
+    return(.finish(ll, NULL, wHvar))
+  }
+  # Intermediate operations for gradient
+  mills <- exp(-.HALF_LOG2PI - lg_z) # phi(z) / Phi(z), reusing lg_z
+  score_beta_index <- S * (mills * inv_sigma_v - inv_sigma_u)
+  score_Wu <- -0.5 -
+    0.5 * eps_su -
+    0.5 * sigma_ratio_sq +
+    0.5 * mills * sigma_ratio
+  score_Wv <- 0.5 * sigma_ratio_sq + 0.5 * mills * (eps_sv - sigma_ratio)
+  # Gradient
+  score <- cbind(Xvar * score_beta_index, uHvar * score_Wu, vHvar * score_Wv)
+  .finish(ll, score, wHvar)
 }
 
 # starting value for the log-likelihood ----------
-#' starting values for exponential-normal distribution
-#' @param olsObj OLS object
-#' @param epsiRes residuals from OLS
-#' @param S integer for cost/prod estimation
-#' @param nuZUvar number of Zu variables
-#' @param nvZVvar number of Zv variables
-#' @param uHvar matrix of Zu variables
-#' @param vHvar matrix of Zv variables
-#' @noRd
-cstexponorm <- function(olsObj, epsiRes, S, nuZUvar, uHvar, nvZVvar,
-  vHvar) {
-  m2 <- sum(epsiRes^2)/length(epsiRes)
-  m3 <- sum(epsiRes^3)/length(epsiRes)
+# starting values for exponential-normal distribution
+cstexponorm <- function(olsObj, epsiRes, nuZUvar, nvZVvar, uHvar, vHvar, S) {
+  m2 <- sum(epsiRes^2) / length(epsiRes)
+  m3 <- sum(epsiRes^3) / length(epsiRes)
   if (S * m3 > 0) {
-    varu <- (abs((-S * m3/2)))^(2/3)
+    varu <- abs(-S * m3 / 2)^(2 / 3)
   } else {
-    varu <- (-S * m3/2)^(2/3)
+    varu <- (-S * m3 / 2)^(2 / 3)
   }
   if (m2 < varu) {
-    varv <- abs(m2 - varu)
+    varv <- max(0.05 * m2, abs(m2 - varu))
   } else {
     varv <- m2 - varu
   }
-  dep_u <- 1/2 * log((epsiRes^2 - varv)^2)
-  dep_v <- 1/2 * log((epsiRes^2 - varu)^2)
+  # dep_u <- 1 / 2 * log((epsiRes^2 - varv)^2)
+  # dep_v <- 1 / 2 * log((epsiRes^2 - varu)^2)
   reg_hetu <- if (nuZUvar == 1) {
-    lm(log(varu) ~ 1)
+    list(coefficients = log(varu))
   } else {
-    lm(dep_u ~ ., data = as.data.frame(uHvar[, 2:nuZUvar,
-      drop = FALSE]))
+    lm(
+      .safe_log_abs((epsiRes^2 - varv)) ~ .,
+      data = as.data.frame(uHvar[, 2:nuZUvar, drop = FALSE])
+    )
   }
   if (any(is.na(reg_hetu$coefficients))) {
-    stop("At least one of the OLS coefficients of 'uhet' is NA: ",
-      paste(colnames(uHvar)[is.na(reg_hetu$coefficients)],
-        collapse = ", "), ". This may be due to a singular matrix due to potential perfect multicollinearity",
-      call. = FALSE)
+    stop(
+      "At least one of the OLS coefficients of 'uhet' is NA: ",
+      paste(colnames(uHvar)[is.na(reg_hetu$coefficients)], collapse = ", "),
+      paste0(
+        ". ",
+        "Check for perfect multicollinearity."
+      ),
+      call. = FALSE
+    )
   }
   reg_hetv <- if (nvZVvar == 1) {
-    lm(log(varv) ~ 1)
+    list(coefficients = log(varv))
   } else {
-    lm(dep_v ~ ., data = as.data.frame(vHvar[, 2:nvZVvar,
-      drop = FALSE]))
+    lm(
+      .safe_log_abs((epsiRes^2 - varu)) ~ .,
+      data = as.data.frame(vHvar[, 2:nvZVvar, drop = FALSE])
+    )
   }
   if (any(is.na(reg_hetv$coefficients))) {
-    stop("at least one of the OLS coefficients of 'vhet' is NA: ",
-      paste(colnames(vHvar)[is.na(reg_hetv$coefficients)],
-        collapse = ", "), ". This may be due to a singular matrix due to potential perfect multicollinearity",
-      call. = FALSE)
+    stop(
+      "At least one of the OLS coefficients of 'vhet' is NA: ",
+      paste(colnames(vHvar)[is.na(reg_hetv$coefficients)], collapse = ", "),
+      paste0(
+        ". ",
+        "Check for perfect multicollinearity."
+      ),
+      call. = FALSE
+    )
   }
   delta <- coefficients(reg_hetu)
   names(delta) <- paste0("Zu_", colnames(uHvar))
   phi <- coefficients(reg_hetv)
   names(phi) <- paste0("Zv_", colnames(vHvar))
-  if (names(olsObj)[1] == "(Intercept)") {
+  if (isTRUE(names(olsObj)[1] == "(Intercept)")) {
     beta <- c(olsObj[1] + S * sqrt(varu), olsObj[-1])
   } else {
     beta <- olsObj
@@ -98,335 +164,106 @@ cstexponorm <- function(olsObj, epsiRes, S, nuZUvar, uHvar, nvZVvar,
   return(c(beta, delta, phi))
 }
 
-# Gradient of the likelihood function ----------
-#' gradient for exponential-normal distribution
-#' @param parm all parameters to be estimated
-#' @param nXvar number of main variables (inputs + env. var)
-#' @param nuZUvar number of Zu variables
-#' @param nvZVvar number of Zv variables
-#' @param uHvar matrix of Zu variables
-#' @param vHvar matrix of Zv variables
-#' @param Yvar vector of dependent variable
-#' @param Xvar matrix of main variables
-#' @param wHvar vector of weights (weighted likelihood)
-#' @param S integer for cost/prod estimation
-#' @noRd
-cgradexponormlike <- function(parm, nXvar, nuZUvar, nvZVvar,
-  uHvar, vHvar, Yvar, Xvar, wHvar, S) {
-  beta <- parm[1:(nXvar)]
-  delta <- parm[(nXvar + 1):(nXvar + nuZUvar)]
-  phi <- parm[(nXvar + nuZUvar + 1):(nXvar + nuZUvar + nvZVvar)]
-  Wu <- as.numeric(crossprod(matrix(delta), t(uHvar)))
-  Wv <- as.numeric(crossprod(matrix(phi), t(vHvar)))
-  epsilon <- Yvar - as.numeric(crossprod(matrix(beta), t(Xvar)))
-  mustar <- -(S * (epsilon)/exp(Wv/2) + sqrt(exp(Wv)/exp(Wu)))
-  pmustar <- pnorm(mustar)
-  dmustar <- dnorm(mustar)
-  sigx <- exp(Wu) * pmustar * sqrt(exp(Wv)/exp(Wu))
-  sigx2 <- dmustar/(exp(Wv/2) * pmustar)
-  pdmustar <- dmustar/pmustar
-  su_sv <- sqrt(exp(Wv)/exp(Wu))
-  sv_epsi <- S * (epsilon)/exp(Wv/2)
-  su_epsi <- S * (epsilon)/exp(Wu/2)
-  sigx3 <- 0.5 * (exp(Wv)/(exp(Wu) * su_sv)) - 0.5 * (sv_epsi)
-  gradll <- cbind(sweep(Xvar, MARGIN = 1, STATS = S * (sigx2 -
-    1/exp(Wu/2)), FUN = "*"), sweep(uHvar, MARGIN = 1, STATS = ((0.5 *
-    (dmustar/(sigx)) - 1/(2 * exp(Wu))) * exp(Wv) - (0.5 +
-    0.5 * (su_epsi))), FUN = "*"), sweep(vHvar, MARGIN = 1,
-    STATS = (exp(Wv)/(2 * exp(Wu)) - (sigx3) * pdmustar),
-    FUN = "*"))
-  return(sweep(gradll, MARGIN = 1, STATS = wHvar, FUN = "*"))
-}
-
-# Hessian of the likelihood function ----------
-#' hessian for exponential-normal distribution
-#' @param parm all parameters to be estimated
-#' @param nXvar number of main variables (inputs + env. var)
-#' @param nuZUvar number of Zu variables
-#' @param nvZVvar number of Zv variables
-#' @param uHvar matrix of Zu variables
-#' @param vHvar matrix of Zv variables
-#' @param Yvar vector of dependent variable
-#' @param Xvar matrix of main variables
-#' @param wHvar vector of weights (weighted likelihood)
-#' @param S integer for cost/prod estimation
-#' @noRd
-chessexponormlike <- function(parm, nXvar, nuZUvar, nvZVvar,
-  uHvar, vHvar, Yvar, Xvar, wHvar, S) {
-  beta <- parm[1:(nXvar)]
-  delta <- parm[(nXvar + 1):(nXvar + nuZUvar)]
-  phi <- parm[(nXvar + nuZUvar + 1):(nXvar + nuZUvar + nvZVvar)]
-  Wu <- as.numeric(crossprod(matrix(delta), t(uHvar)))
-  Wv <- as.numeric(crossprod(matrix(phi), t(vHvar)))
-  epsilon <- Yvar - as.numeric(crossprod(matrix(beta), t(Xvar)))
-  mustar <- -(S * (epsilon)/exp(Wv/2) + sqrt(exp(Wv)/exp(Wu)))
-  pmustar <- pnorm(mustar)
-  dmustar <- dnorm(mustar)
-  sigx <- exp(Wu) * pmustar * sqrt(exp(Wv)/exp(Wu))
-  sigx2 <- dmustar/(exp(Wv/2) * pmustar)
-  pdmustar <- dmustar/pmustar
-  su_sv <- sqrt(exp(Wv)/exp(Wu))
-  sv_epsi <- S * (epsilon)/exp(Wv/2)
-  su_epsi <- S * (epsilon)/exp(Wu/2)
-  sigx3 <- 0.5 * (exp(Wv)/(exp(Wu) * su_sv)) - 0.5 * (sv_epsi)
-  hessll <- matrix(nrow = nXvar + nuZUvar + nvZVvar, ncol = nXvar +
-    nuZUvar + nvZVvar)
-  hessll[1:nXvar, 1:nXvar] <- crossprod(sweep(Xvar, MARGIN = 1,
-    STATS = S^2 * wHvar * ((sv_epsi + su_sv)/(exp(Wv/2)^2 *
-      pmustar) - sigx2/(exp(Wv/2) * pmustar)) * dmustar,
-    FUN = "*"), Xvar)
-  hessll[1:nXvar, (nXvar + 1):(nXvar + nuZUvar)] <- crossprod(sweep(Xvar,
-    MARGIN = 1, STATS = S * wHvar * (0.5 * (((sv_epsi + su_sv)/(sigx) -
-      dmustar * exp(Wu) * su_sv/(sigx)^2) * dmustar * exp(Wv/2)) +
-      0.5/exp(Wu/2)), FUN = "*"), uHvar)
-  hessll[1:nXvar, (nXvar + nuZUvar + 1):(nXvar + nuZUvar +
-    nvZVvar)] <- crossprod(sweep(Xvar, MARGIN = 1, STATS = -wHvar *
-    (S * ((sigx3) * (sv_epsi + su_sv - pdmustar) + 0.5) *
-      sigx2), FUN = "*"), vHvar)
-  hessll[(nXvar + 1):(nXvar + nuZUvar), (nXvar + 1):(nXvar +
-    nuZUvar)] <- crossprod(sweep(uHvar, MARGIN = 1, STATS = wHvar *
-    ((0.5 * ((0.5 * ((sv_epsi + su_sv)/(exp(Wu) * pmustar)) -
-      ((0.5 * (dmustar * exp(Wv)/su_sv) + exp(Wu) * pmustar) *
-        su_sv - 0.5 * (exp(Wv) * pmustar/su_sv))/(sigx)^2) *
-      dmustar) + (1/(2 * exp(Wu)))) * exp(Wv) + 0.25 *
-      (su_epsi)), FUN = "*"), uHvar)
-  hessll[(nXvar + nuZUvar + 1):(nXvar + nuZUvar + nvZVvar),
-    (nXvar + nuZUvar + 1):(nXvar + nuZUvar + nvZVvar)] <- crossprod(sweep(vHvar,
-    MARGIN = 1, STATS = wHvar * (exp(Wv)/(2 * exp(Wu)) -
-      ((sigx3)^2 * (pdmustar + mustar) + 0.25 * (sv_epsi) +
-        0.5 * ((1/exp(Wu) - 0.5 * (exp(Wv)/(exp(Wu) *
-          su_sv)^2)) * exp(Wv)/su_sv)) * pdmustar), FUN = "*"),
-    vHvar)
-  hessll[(nXvar + 1):(nXvar + nuZUvar), (nXvar + nuZUvar +
-    1):(nXvar + nuZUvar + nvZVvar)] <- crossprod(sweep(uHvar,
-    MARGIN = 1, STATS = -wHvar * ((((sigx3) * (0.5 * (sv_epsi +
-      su_sv) - 0.5 * (pdmustar))/(exp(Wu) * su_sv) - 0.5 *
-      ((exp(Wu) * su_sv - 0.5 * (exp(Wv)/su_sv))/(exp(Wu) *
-        su_sv)^2)) * pdmustar + 1/(2 * exp(Wu))) * exp(Wv)),
-    FUN = "*"), vHvar)
-  hessll[lower.tri(hessll)] <- t(hessll)[lower.tri(hessll)]
-  # hessll <- (hessll + (hessll))/2
-  return(hessll)
-}
-
-# Optimization using different algorithms ----------
-#' optimizations solve for exponential-normal distribution
-#' @param start starting value for optimization
-#' @param olsParam OLS coefficients
-#' @param dataTable dataframe contains id of observations
-#' @param nXvar number of main variables (inputs + env. var)
-#' @param nuZUvar number of Zu variables
-#' @param nvZVvar number of Zv variables
-#' @param uHvar matrix of Zu variables
-#' @param vHvar matrix of Zv variables
-#' @param Yvar vector of dependent variable
-#' @param Xvar matrix of main variables
-#' @param wHvar vector of weights (weighted likelihood)
-#' @param S integer for cost/prod estimation
-#' @param method algorithm for solver
-#' @param printInfo logical print info during optimization
-#' @param itermax maximum iteration
-#' @param stepmax stepmax for ucminf
-#' @param tol parameter tolerance
-#' @param gradtol gradient tolerance
-#' @param hessianType how hessian is computed
-#' @param qac qac option for maxLik
-#' @noRd
-exponormAlgOpt <- function(start, olsParam, dataTable, S, nXvar,
-  uHvar, nuZUvar, vHvar, nvZVvar, Yvar, Xvar, wHvar, method,
-  printInfo, itermax, stepmax, tol, gradtol, hessianType, qac) {
-  startVal <- if (!is.null(start))
-    start else cstexponorm(olsObj = olsParam, epsiRes = dataTable[["olsResiduals"]],
-    S = S, uHvar = uHvar, nuZUvar = nuZUvar, vHvar = vHvar,
-    nvZVvar = nvZVvar)
-  startLoglik <- sum(cexponormlike(startVal, nXvar = nXvar,
-    nuZUvar = nuZUvar, nvZVvar = nvZVvar, uHvar = uHvar,
-    vHvar = vHvar, Yvar = Yvar, Xvar = Xvar, wHvar = wHvar,
-    S = S))
-  if (method %in% c("bfgs", "bhhh", "nr", "nm", "cg", "sann")) {
-    maxRoutine <- switch(method, bfgs = function(...) maxLik::maxBFGS(...),
-      bhhh = function(...) maxLik::maxBHHH(...), nr = function(...) maxLik::maxNR(...),
-      nm = function(...) maxLik::maxNM(...), cg = function(...) maxLik::maxCG(...),
-      sann = function(...) maxLik::maxSANN(...))
-    method <- "maxLikAlgo"
-  }
-  mleObj <- switch(method, ucminf = ucminf::ucminf(par = startVal,
-    fn = function(parm) -sum(cexponormlike(parm, nXvar = nXvar,
-      nuZUvar = nuZUvar, nvZVvar = nvZVvar, uHvar = uHvar,
-      vHvar = vHvar, Yvar = Yvar, Xvar = Xvar, wHvar = wHvar,
-      S = S)), gr = function(parm) -colSums(cgradexponormlike(parm,
-      nXvar = nXvar, nuZUvar = nuZUvar, nvZVvar = nvZVvar,
-      uHvar = uHvar, vHvar = vHvar, Yvar = Yvar, Xvar = Xvar,
-      wHvar = wHvar, S = S)), hessian = 0, control = list(trace = if (printInfo) 1 else 0,
-      maxeval = itermax, stepmax = stepmax, xtol = tol,
-      grtol = gradtol)), maxLikAlgo = maxRoutine(fn = cexponormlike,
-    grad = cgradexponormlike, hess = chessexponormlike, start = startVal,
-    finalHessian = if (hessianType == 2) "bhhh" else TRUE,
-    control = list(printLevel = if (printInfo) 2 else 0,
-      iterlim = itermax, reltol = tol, tol = tol, qac = qac),
-    nXvar = nXvar, nuZUvar = nuZUvar, nvZVvar = nvZVvar,
-    uHvar = uHvar, vHvar = vHvar, Yvar = Yvar, Xvar = Xvar,
-    wHvar = wHvar, S = S), sr1 = trustOptim::trust.optim(x = startVal,
-    fn = function(parm) -sum(cexponormlike(parm, nXvar = nXvar,
-      nuZUvar = nuZUvar, nvZVvar = nvZVvar, uHvar = uHvar,
-      vHvar = vHvar, Yvar = Yvar, Xvar = Xvar, wHvar = wHvar,
-      S = S)), gr = function(parm) -colSums(cgradexponormlike(parm,
-      nXvar = nXvar, nuZUvar = nuZUvar, nvZVvar = nvZVvar,
-      uHvar = uHvar, vHvar = vHvar, Yvar = Yvar, Xvar = Xvar,
-      wHvar = wHvar, S = S)), method = "SR1", control = list(maxit = itermax,
-      cgtol = gradtol, stop.trust.radius = tol, prec = tol,
-      report.level = if (printInfo) 2 else 0, report.precision = 1L)),
-    sparse = trustOptim::trust.optim(x = startVal, fn = function(parm) -sum(cexponormlike(parm,
-      nXvar = nXvar, nuZUvar = nuZUvar, nvZVvar = nvZVvar,
-      uHvar = uHvar, vHvar = vHvar, Yvar = Yvar, Xvar = Xvar,
-      wHvar = wHvar, S = S)), gr = function(parm) -colSums(cgradexponormlike(parm,
-      nXvar = nXvar, nuZUvar = nuZUvar, nvZVvar = nvZVvar,
-      uHvar = uHvar, vHvar = vHvar, Yvar = Yvar, Xvar = Xvar,
-      wHvar = wHvar, S = S)), hs = function(parm) as(-chessexponormlike(parm,
-      nXvar = nXvar, nuZUvar = nuZUvar, nvZVvar = nvZVvar,
-      uHvar = uHvar, vHvar = vHvar, Yvar = Yvar, Xvar = Xvar,
-      wHvar = wHvar, S = S), "dgCMatrix"), method = "Sparse",
-      control = list(maxit = itermax, cgtol = gradtol,
-        stop.trust.radius = tol, prec = tol, report.level = if (printInfo) 2 else 0,
-        report.precision = 1L, preconditioner = 1L)),
-    mla = marqLevAlg::mla(b = startVal, fn = function(parm) -sum(cexponormlike(parm,
-      nXvar = nXvar, nuZUvar = nuZUvar, nvZVvar = nvZVvar,
-      uHvar = uHvar, vHvar = vHvar, Yvar = Yvar, Xvar = Xvar,
-      wHvar = wHvar, S = S)), gr = function(parm) -colSums(cgradexponormlike(parm,
-      nXvar = nXvar, nuZUvar = nuZUvar, nvZVvar = nvZVvar,
-      uHvar = uHvar, vHvar = vHvar, Yvar = Yvar, Xvar = Xvar,
-      wHvar = wHvar, S = S)), hess = function(parm) -chessexponormlike(parm,
-      nXvar = nXvar, nuZUvar = nuZUvar, nvZVvar = nvZVvar,
-      uHvar = uHvar, vHvar = vHvar, Yvar = Yvar, Xvar = Xvar,
-      wHvar = wHvar, S = S), print.info = printInfo, maxiter = itermax,
-      epsa = gradtol, epsb = gradtol), nlminb = nlminb(start = startVal,
-      objective = function(parm) -sum(cexponormlike(parm,
-        nXvar = nXvar, nuZUvar = nuZUvar, nvZVvar = nvZVvar,
-        uHvar = uHvar, vHvar = vHvar, Yvar = Yvar, Xvar = Xvar,
-        wHvar = wHvar, S = S)), gradient = function(parm) -colSums(cgradexponormlike(parm,
-        nXvar = nXvar, nuZUvar = nuZUvar, nvZVvar = nvZVvar,
-        uHvar = uHvar, vHvar = vHvar, Yvar = Yvar, Xvar = Xvar,
-        wHvar = wHvar, S = S)), hessian = function(parm) -chessexponormlike(parm,
-        nXvar = nXvar, nuZUvar = nuZUvar, nvZVvar = nvZVvar,
-        uHvar = uHvar, vHvar = vHvar, Yvar = Yvar, Xvar = Xvar,
-        wHvar = wHvar, S = S), control = list(iter.max = itermax,
-        trace = if (printInfo) 1 else 0, eval.max = itermax,
-        rel.tol = tol, x.tol = tol)))
-  if (method %in% c("ucminf", "nlminb")) {
-    mleObj$gradient <- colSums(cgradexponormlike(mleObj$par,
-      nXvar = nXvar, nuZUvar = nuZUvar, nvZVvar = nvZVvar,
-      uHvar = uHvar, vHvar = vHvar, Yvar = Yvar, Xvar = Xvar,
-      wHvar = wHvar, S = S))
-  }
-  mlParam <- if (method %in% c("ucminf", "nlminb")) {
-    mleObj$par
-  } else {
-    if (method == "maxLikAlgo") {
-      mleObj$estimate
-    } else {
-      if (method %in% c("sr1", "sparse")) {
-        mleObj$solution
-      } else {
-        if (method == "mla") {
-          mleObj$b
-        }
-      }
-    }
-  }
-  if (hessianType != 2) {
-    if (method %in% c("ucminf", "nlminb"))
-      mleObj$hessian <- chessexponormlike(parm = mleObj$par,
-        nXvar = nXvar, nuZUvar = nuZUvar, nvZVvar = nvZVvar,
-        uHvar = uHvar, vHvar = vHvar, Yvar = Yvar, Xvar = Xvar,
-        wHvar = wHvar, S = S)
-    if (method == "sr1")
-      mleObj$hessian <- chessexponormlike(parm = mleObj$solution,
-        nXvar = nXvar, nuZUvar = nuZUvar, nvZVvar = nvZVvar,
-        uHvar = uHvar, vHvar = vHvar, Yvar = Yvar, Xvar = Xvar,
-        wHvar = wHvar, S = S)
-  }
-  mleObj$logL_OBS <- cexponormlike(parm = mlParam, nXvar = nXvar,
-    nuZUvar = nuZUvar, nvZVvar = nvZVvar, uHvar = uHvar,
-    vHvar = vHvar, Yvar = Yvar, Xvar = Xvar, wHvar = wHvar,
-    S = S)
-  mleObj$gradL_OBS <- cgradexponormlike(parm = mlParam, nXvar = nXvar,
-    nuZUvar = nuZUvar, nvZVvar = nvZVvar, uHvar = uHvar,
-    vHvar = vHvar, Yvar = Yvar, Xvar = Xvar, wHvar = wHvar,
-    S = S)
-  return(list(startVal = startVal, startLoglik = startLoglik,
-    mleObj = mleObj, mlParam = mlParam))
-}
-
 # Conditional efficiencies estimation ----------
-#' efficiencies for exponential-normal distribution
-#' @param object object of class sfacross
-#' @param level level for confidence interval
-#' @noRd
+# efficiencies for exponential-normal distribution
 cexponormeff <- function(object, level) {
-  beta <- object$mlParam[1:(object$nXvar)]
-  delta <- object$mlParam[(object$nXvar + 1):(object$nXvar +
-    object$nuZUvar)]
-  phi <- object$mlParam[(object$nXvar + object$nuZUvar + 1):(object$nXvar +
-    object$nuZUvar + object$nvZVvar)]
-  Xvar <- model.matrix(object$formula, data = object$dataTable,
-    rhs = 1)
-  uHvar <- model.matrix(object$formula, data = object$dataTable,
-    rhs = 2)
-  vHvar <- model.matrix(object$formula, data = object$dataTable,
-    rhs = 3)
-  Wu <- as.numeric(crossprod(matrix(delta), t(uHvar)))
-  Wv <- as.numeric(crossprod(matrix(phi), t(vHvar)))
-  epsilon <- model.response(model.frame(object$formula, data = object$dataTable)) -
-    as.numeric(crossprod(matrix(beta), t(Xvar)))
-  mustar <- -object$S * epsilon - exp(Wv)/sqrt(exp(Wu))
-  u <- mustar + sqrt(exp(Wv)) * dnorm(mustar/sqrt(exp(Wv)))/pnorm(mustar/sqrt(exp(Wv)))
-  uLB <- mustar + qnorm(1 - (1 - (1 - level)/2) * (1 - pnorm(-mustar/sqrt(exp(Wv))))) *
-    sqrt(exp(Wv))
-  uUB <- mustar + qnorm(1 - (1 - level)/2 * (1 - pnorm(-mustar/sqrt(exp(Wv))))) *
-    sqrt(exp(Wv))
-  m <- ifelse(mustar > 0, mustar, 0)
-  if (object$logDepVar == TRUE) {
-    teJLMS <- exp(-u)
-    teMO <- exp(-m)
-    teBC <- exp(-mustar + 1/2 * exp(Wv)) * pnorm(mustar/sqrt(exp(Wv)) -
-      sqrt(exp(Wv)))/pnorm(mustar/sqrt(exp(Wv)))
-    teBCLB <- exp(-uUB)
-    teBCUB <- exp(-uLB)
-    teBC_reciprocal <- exp(mustar + 1/2 * exp(Wv)) * pnorm(mustar/sqrt(exp(Wv)) +
-      sqrt(exp(Wv)))/pnorm(mustar/sqrt(exp(Wv)))
-    res <- data.frame(u = u, uLB = uLB, uUB = uUB, teJLMS = teJLMS,
-      m = m, teMO = teMO, teBC = teBC, teBCLB = teBCLB,
-      teBCUB = teBCUB, teBC_reciprocal = teBC_reciprocal)
+  s <- .sfacross_eff_setup(object, star = FALSE)
+  # conditional law is N+(mustar, sigma_v^2): the truncation sd is sigma_v
+  mustar <- -object$S * s$epsilon - exp(s$Wv - s$Wu / 2)
+  ratio <- mustar / s$sigma_v
+  log_pratio <- pnorm(ratio, log.p = TRUE)
+  u <- s$sigma_v * .mills_residual(ratio, .lg_pnorm(ratio, log_pratio))$d
+  bnd <- .u_bounds(mustar, s$sigma_v, log_pratio, level)
+  m <- pmax(mustar, 0)
+  if (isTRUE(object$logDepVar)) {
+    bc <- .te_bc(ratio, s$sigma_v, log_pratio)
+    data.frame(
+      u = u,
+      uLB = bnd$uLB,
+      uUB = bnd$uUB,
+      teJLMS = exp(-u),
+      m = m,
+      teMO = exp(-m),
+      teBC = bc$teBC,
+      teBCLB = exp(-bnd$uUB),
+      teBCUB = exp(-bnd$uLB),
+      teBC_reciprocal = bc$teBC_reciprocal
+    )
   } else {
-    res <- data.frame(u = u, uLB = uLB, uUB = uUB, m = m)
+    predY <- .check_predY(s$predY)
+    data.frame(
+      u = u,
+      uLB = bnd$uLB,
+      uUB = bnd$uUB,
+      m = m,
+      teU = .te_levels(predY, u, object$S),
+      teMO = .te_levels(predY, m, object$S)
+    )
   }
-  return(res)
 }
 
 # Marginal effects on inefficiencies ----------
-#' marginal impact on efficiencies for exponential-normal distribution
-#' @param object object of class sfacross
-#' @noRd
+# Marginal effects on expected inefficiency for exponential-normal distribution
 cmargexponorm_Eu <- function(object) {
-  delta <- object$mlParam[(object$nXvar + 1):(object$nXvar +
-    object$nuZUvar)]
-  uHvar <- model.matrix(object$formula, data = object$dataTable,
-    rhs = 2)
-  Wu <- as.numeric(crossprod(matrix(delta), t(uHvar)))
-  margEff <- kronecker(matrix(delta[2:object$nuZUvar] * 1/2,
-    nrow = 1), matrix(exp(Wu/2), ncol = 1))
-  colnames(margEff) <- paste0("Eu_", colnames(uHvar)[-1])
-  return(data.frame(margEff))
+  st <- .marg_u_setup(object)
+  # E[u] = sigma_u;
+  # dE/dWu = 0.5 * sigma_u
+  .marg_df(
+    .marg_block(st$delta[-1] / 2, exp(st$Wu / 2), colnames(st$uHvar)[-1]),
+    "Eu_"
+  )
 }
 
+# Marginal effects on expected exponential efficiency
+cmargexponorm_Eexpu <- function(object) {
+  st <- .marg_u_setup(object)
+  sigma_u <- exp(st$Wu / 2)
+  # E[exp(-u)] = 1 / (1 + sigma_u)
+  .marg_df(
+    .marg_block(
+      st$delta[-1],
+      -0.5 * sigma_u / (1 + sigma_u)^2,
+      colnames(st$uHvar)[-1]
+    ),
+    "Eexpu_"
+  )
+}
+
+# Marginal effects on inefficiency variance
 cmargexponorm_Vu <- function(object) {
-  delta <- object$mlParam[(object$nXvar + 1):(object$nXvar +
-    object$nuZUvar)]
-  uHvar <- model.matrix(object$formula, data = object$dataTable,
-    rhs = 2)
-  Wu <- as.numeric(crossprod(matrix(delta), t(uHvar)))
-  margEff <- kronecker(matrix(delta[2:object$nuZUvar], nrow = 1),
-    matrix(exp(Wu), ncol = 1))
-  colnames(margEff) <- paste0("Vu_", colnames(uHvar)[-1])
-  return(data.frame(margEff))
+  st <- .marg_u_setup(object)
+  # Var(u) = sigma_u^2
+  .marg_df(
+    .marg_block(st$delta[-1], exp(st$Wu), colnames(st$uHvar)[-1]),
+    "Vu_"
+  )
+}
+
+# Marginal effects on conditional inefficiencies ----------
+# marginal impact on conditional inefficiencies for exponential-normal
+# distribution
+cmargexponorm_Eu_cond <- function(object) {
+  st <- .marg_ad_state(object)
+  Wu_part <- .drop_intercept(
+    .marg_ad_grad(object, "sfacrossExponormUcond", st, 2L, st$uHvar)
+  )
+  Wv_part <- .drop_intercept(
+    .marg_ad_grad(object, "sfacrossExponormUcond", st, 3L, st$vHvar)
+  )
+  margEff <- .sum_by_variable(list(Wu_part, Wv_part))
+  colnames(margEff) <- paste0("cEu_", colnames(margEff))
+  data.frame(margEff, check.names = FALSE)
+}
+
+# Partial effects on conditional inefficiencies ----------
+# partial effects of frontier variables on conditional inefficiencies for
+# exponential-normal distribution
+cpartexponorm_Eu_cond <- function(object) {
+  st <- .marg_ad_state(object)
+  partialEff <- .drop_frontier_intercept(
+    .marg_ad_grad(object, "sfacrossExponormUcond", st, 1L, st$Xvar),
+    object
+  )
+  colnames(partialEff) <- paste0("Pu_", colnames(partialEff))
+  data.frame(partialEff, check.names = FALSE)
 }
