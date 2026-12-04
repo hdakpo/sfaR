@@ -79,7 +79,8 @@
   wscale,
   S,
   logDepVar,
-  structured = NULL
+  structured = NULL,
+  extra = list()
 ) {
   K <- length(udist)
   nested <- identical(structured$kind, "nlc")
@@ -107,7 +108,8 @@
     us,
     vs,
     list(thet),
-    status
+    status,
+    extra
   )
   raw <- data
   if (is.environment(raw)) {
@@ -170,6 +172,7 @@
   }
   thet <- expand(thet, intercept = FALSE)
   status <- lapply(status, expand, intercept = FALSE)
+  extra <- lapply(extra, expand)
   classF <- lapply(seq_len(K), function(k) {
     do.call(
       Formula::as.Formula,
@@ -190,7 +193,7 @@
   )
   joint <- do.call(
     Formula::as.Formula,
-    c(list(forms[[1L]]), parts, list(thet), status)
+    c(list(forms[[1L]]), parts, list(thet), status, extra)
   )
   mc <- call[c(1L, match(c("subset", "weights"), names(call), nomatch = 0L))]
   mc[[1L]] <- quote(stats::model.frame)
@@ -347,6 +350,11 @@
     parnames = parnames,
     formula = joint
   )
+  result$extra <- lapply(extra, function(f) {
+    F <- Formula::Formula(f)
+    b <- build(F, "Qvar")
+    list(formula = F, info = b$info, matrix = b$matrices$Qvar)
+  })
   if (nested) {
     result$behavior <- lapply(status, function(f) {
       F <- Formula::Formula(f)
@@ -2135,8 +2143,12 @@
   if (zero) {
     a$udist <- c(a$udist, "zero")
     a$scaling <- c(a$scaling, FALSE)
-    if (length(a$Nodes) > 1L) a$Nodes <- c(a$Nodes, a$Nodes[1L])
-    if (length(a$deAdaptive) > 1L) a$deAdaptive <- c(a$deAdaptive, TRUE)
+    if (length(a$Nodes) > 1L) {
+      a$Nodes <- c(a$Nodes, a$Nodes[1L])
+    }
+    if (length(a$deAdaptive) > 1L) {
+      a$deAdaptive <- c(a$deAdaptive, TRUE)
+    }
     if (length(a$intRule) == n && n > 1L) a$intRule <- c(a$intRule, "analytic")
   }
   random <- get("randStart", frame)
@@ -2300,9 +2312,13 @@
   kkt2tol <- .fo_kkt_tolerance(kkt2tol)
   .sfa_number(startJitter, "startJitter", 0)
   hessianType <- .sfa_number(hessianType, "hessianType", 1, 2, integer = TRUE)
-  Nodes <- vapply(as.list(Nodes), function(n) {
-    .sfa_number(n, "Nodes", 2, integer = TRUE)
-  }, numeric(1))
+  Nodes <- vapply(
+    as.list(Nodes),
+    function(n) {
+      .sfa_number(n, "Nodes", 2, integer = TRUE)
+    },
+    numeric(1)
+  )
   for (n in c("tol", "gradtol", "stepmax", "cmaes_sigma")) {
     .sfa_number(get(n), n, 0, strict = TRUE)
   }
@@ -2408,8 +2424,10 @@
   nodeValues <- .sfa_lcm_list(Nodes, K, "Nodes")
   deValues <- .sfa_lcm_list(deAdaptive, K, "deAdaptive")
   if (!is.logical(deValues) || anyNA(deValues)) {
-    stop("'deAdaptive' must be logical, with one value or one per class.",
-         call. = FALSE)
+    stop(
+      "'deAdaptive' must be logical, with one value or one per class.",
+      call. = FALSE
+    )
   }
   controls <- .sfa_lcm_controls(intControl, K)
   controls <- .sfa_lcm_filter_controls(
@@ -2757,8 +2775,12 @@
     sequence,
     opt
   )
-  refined <- .sfa_lcm_finish_de(refined$backend, refined$result,
-                                  refined$spec, de_runtimes)
+  refined <- .sfa_lcm_finish_de(
+    refined$backend,
+    refined$result,
+    refined$spec,
+    de_runtimes
+  )
   backend <- refined$backend
   r <- refined$result
   spec <- refined$spec
@@ -3006,8 +3028,10 @@
 .sfa_lcm_dispatch <- function(call, caller, control, integration) {
   fit_call <- as.list(call)
   fit_call[["..."]] <- NULL
-  old <- intersect(names(fit_call),
-    c(names(.sfa_control_defaults("mixture")), "intControl"))
+  old <- intersect(
+    names(fit_call),
+    c(names(.sfa_control_defaults("mixture")), "intControl")
+  )
   fit_call[old] <- NULL
   fit_call$control <- quote(.sfa_fit_control)
   fit_call$intControl <- quote(.sfa_fit_integration)

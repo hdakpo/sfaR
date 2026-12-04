@@ -264,7 +264,7 @@
 #' `"Murphy-Topel (stacked sandwich)"`;
 #' it describes the covariance calculation and is not a fitting argument.
 #'
-# @author K Hervé Dakpo, Yann Desjeux, and Laure Latruffe
+# @author K Hervé Dakpo
 #' @references Caudill, S. B., and Ford, J. M. 1993.
 #' Biases in frontier estimation due to heteroscedasticity.
 #' \emph{Economics Letters}, \bold{41} (1), 17--20.
@@ -404,8 +404,13 @@ sfaselectioncross <- function(
   control = list(),
   ...
 ) {
-  .sfa_control_bind(control, list(...), environment(), "selection",
-    print_supplied = !missing(printInfo))
+  .sfa_control_bind(
+    control,
+    list(...),
+    environment(),
+    "selection",
+    print_supplied = !missing(printInfo)
+  )
 
   cl <- match.call()
   caller <- parent.frame()

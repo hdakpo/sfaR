@@ -11,6 +11,7 @@
 #           -Sample Selection Correction for Stochastic Frontier Model
 #           -Endogeneity Correction Stochastic Frontier Analysis
 #           -Metafrontier Stochastic Frontier Analysis
+#           -Bounded inefficiency Stochastic Frontier Analysis
 # Data: Cross sectional data & Pooled data
 #-------------------------------------------------------------------------------
 
@@ -25,7 +26,12 @@
 #'   a supplied seed preserves the caller's random state.
 #'   `NULL` advances the ordinary R random stream.
 #' @param ... Unused arguments are rejected.
+#'
 #' @details
+#' Bounded frontiers support pairs and parametric resampling.
+#' Fixed bounds remain attached to records, while estimated bound equations
+#' are refitted with their trained bases.
+#' Parametric draws use the normalized bounded prior.
 #' All nineteen single-frontier families and exact-zero mixture branches are
 #' supported.
 #' Mixture membership is sampled from prior probabilities.
