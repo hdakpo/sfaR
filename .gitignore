@@ -16,4 +16,15 @@ vignettes/*.pdf
 *.knit.md
 .Renviron
 .DS_Store
+src/**/*.o
+src/**/*.so
+src/**/*.dll
+.clangd
 
+.positai
+sfaR_devfiles/
+
+/.luarc.json
+src/**/*.dylib
+src/**/*.a
+src/TMB/sfaTMB-build.rds
