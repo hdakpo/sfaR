@@ -1,0 +1,159 @@
+CXX_STD = CXX17
+
+# Private headers for the ordinary sfaR library.
+PKG_CPPFLAGS = -DHZ_CG_USE_RPRINTF -I. -Iinclude -Inumerics -Ioptimizers
+PKG_LIBS = $(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)
+
+# List every ordinary source explicitly;
+# TMB builds its own library below.
+OBJECTS = \
+    RcppExports.o \
+    rcpp-interface.o \
+    distributions/betaexpo_sl.o \
+    distributions/birnsaun_sl.o \
+    distributions/gamma_sl.o \
+    distributions/gb2_sl.o \
+    distributions/gengamma_sl.o \
+    distributions/invgauss_sl.o \
+    distributions/lognormal_sl.o \
+    distributions/nakagami_sl.o \
+    distributions/weibull_sl.o \
+    numerics/gquad.o \
+    numerics/pcf_hybrid_Rcpp.o \
+    optimizers/cg_descent.o \
+    optimizers/opt_cg_descent.o \
+    optimizers/opt_cmaes.o \
+    optimizers/opt_newton_cg.o \
+    optimizers/opt_subplex.o \
+    optimizers/opt_trust.o
+
+# Optional additional flags passed to the separate TMB compilation.
+TMB_FLAGS =
+
+.PHONY: all tmblib
+
+all: $(SHLIB)
+
+$(SHLIB): tmblib
+
+tmblib:
+	(cd TMB && "$(R_HOME)/bin$(R_ARCH_BIN)/Rscript" \
+	    --no-save --no-restore compile.R '$(TMB_FLAGS)')
+
+# Rebuild ordinary objects when their build configuration changes.
+$(OBJECTS): Makevars Makevars.win
+
+# Local dependencies include transitive private headers.
+RcppExports.o: \
+    RcppExports.cpp
+
+rcpp-interface.o: \
+    rcpp-interface.cpp \
+    include/sfa_native.h
+
+distributions/betaexpo_sl.o: \
+    distributions/betaexpo_sl.cpp \
+    include/sfa_native.h \
+    include/sfacross_extended_modes.h \
+    numerics/qmc_internal.h \
+    numerics/sl_stream_internal.h
+
+distributions/birnsaun_sl.o: \
+    distributions/birnsaun_sl.cpp \
+    include/sfa_native.h \
+    include/sfacross_extended_modes.h \
+    numerics/qmc_internal.h \
+    numerics/sl_stream_internal.h
+
+distributions/gamma_sl.o: \
+    distributions/gamma_sl.cpp \
+    include/sfa_native.h \
+    numerics/qmc_internal.h \
+    numerics/sl_stream_internal.h
+
+distributions/gb2_sl.o: \
+    distributions/gb2_sl.cpp \
+    include/sfa_native.h \
+    numerics/qmc_internal.h \
+    numerics/sl_stream_internal.h
+
+distributions/gengamma_sl.o: \
+    distributions/gengamma_sl.cpp \
+    include/sfa_native.h \
+    include/sfacross_extended_modes.h \
+    numerics/qmc_internal.h \
+    numerics/sl_stream_internal.h
+
+distributions/invgauss_sl.o: \
+    distributions/invgauss_sl.cpp \
+    include/sfa_native.h \
+    include/sfacross_extended_modes.h \
+    numerics/qmc_internal.h \
+    numerics/sl_stream_internal.h
+
+distributions/lognormal_sl.o: \
+    distributions/lognormal_sl.cpp \
+    include/sfa_native.h \
+    include/sfacross_mode_internal.h \
+    numerics/qmc_internal.h \
+    numerics/sl_stream_internal.h
+
+distributions/nakagami_sl.o: \
+    distributions/nakagami_sl.cpp \
+    include/sfa_native.h \
+    include/sfacross_mode_internal.h \
+    numerics/qmc_internal.h \
+    numerics/sl_stream_internal.h
+
+distributions/weibull_sl.o: \
+    distributions/weibull_sl.cpp \
+    include/sfa_native.h \
+    include/sfacross_mode_internal.h \
+    numerics/qmc_internal.h \
+    numerics/sl_stream_internal.h
+
+numerics/gquad.o: \
+    numerics/gquad.cpp \
+    include/sfa_native.h \
+    numerics/gquad_internal.h
+
+numerics/pcf_hybrid_Rcpp.o: \
+    numerics/pcf_hybrid_Rcpp.cpp \
+    include/sfa_native.h \
+    numerics/pcf_centered_internal.h \
+    numerics/pcf_dual_internal.h
+
+optimizers/cg_descent.o: \
+    optimizers/cg_descent.c \
+    optimizers/cg_blas.h \
+    optimizers/cg_descent.h \
+    optimizers/cg_user.h
+
+optimizers/opt_cg_descent.o: \
+    optimizers/opt_cg_descent.cpp \
+    include/sfa_native.h \
+    optimizers/cg_user.h \
+    optimizers/optimizer_common.h
+
+optimizers/opt_cmaes.o: \
+    optimizers/opt_cmaes.cpp \
+    include/sfa_native.h \
+    optimizers/opt_cmaes.h \
+    optimizers/optimizer_common.h
+
+optimizers/opt_newton_cg.o: \
+    optimizers/opt_newton_cg.cpp \
+    include/sfa_native.h \
+    optimizers/optimizer_common.h
+
+optimizers/opt_subplex.o: \
+    optimizers/opt_subplex.cpp \
+    include/sfa_native.h \
+    optimizers/opt_subplex_core.h \
+    optimizers/optimizer_common.h
+
+optimizers/opt_trust.o: \
+    optimizers/opt_trust.cpp \
+    include/sfa_native.h \
+    optimizers/optimizer_common.h
+
