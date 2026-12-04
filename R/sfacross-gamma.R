@@ -1,643 +1,879 @@
 ################################################################################
-#                                                                              #
-# R internal functions for the sfaR package                                    #
-#                                                                              #
+#
+# R internal functions for the sfaR package
+#
 ################################################################################
 
-#------------------------------------------------------------------------------#
-# Data: Cross sectional data & Pooled data                                     #
-# Model: Standard Stochastic Frontier Analysis                                 #
-# Convolution: gamma - normal                                                  #
-#------------------------------------------------------------------------------#
+#-------------------------------------------------------------------------------
+# Data: Cross sectional data & Pooled data
+# Model: Standard Stochastic Frontier Analysis
+# Convolution: gamma - normal
+#-------------------------------------------------------------------------------
+
+#-------------------------------------------------------------------------------
+# Model and notation
+# Y_i denotes the response on the modeled formula scale.
+# Distribution statements are conditional on the model covariates.
+# Y_i = x_i' beta + V_i - S*U_i, with U_i and V_i independent.
+# V_i ~ N(0, sigma_v_i^2).
+# S = 1 gives production/profit orientation and S = -1 gives cost orientation.
+
+# Distribution and parameterization
+# Observation indices are omitted in the distribution formulas.
+# The density is given for u > 0 and is zero for u < 0.
+# Values at individual endpoints do not affect the distribution.
+# For w = u/sigma_u,
+# f_U(u) = w^(P - 1)*exp(-w)/[sigma_u*Gamma(P)].
+# Parameters satisfy sigma_u > 0 and P > 0.
+# sigma_u is the gamma scale, with rate 1/sigma_u.
+# It is generally neither the mean nor the standard deviation of U.
+# Gamma denotes the gamma function.
+
+# Moments and special cases
+# E[U] = P*sigma_u.
+# Var(U) = P*sigma_u^2.
+# E[U^r] = sigma_u^r*Gamma(P + r)/Gamma(P), for r > -P.
+# At P = 1 this is exponential with the same sigma_u.
+
+# Links and parameter order
+# Wu_i = uHvar[i, ] %*% delta, Wv_i = vHvar[i, ] %*% phi.
+# sigma_u_i = exp(Wu_i/2), sigma_v_i = exp(Wv_i/2).
+# Parameter order: beta, delta, phi, log_P.
+# P = exp(log_P).
+# Shape parameters are common across observations.
+
+# Numerical representation
+# The transformation T = U/sigma_u gives Gamma(shape = P, rate = 1).
+# PCF evaluates the normal convolution directly.
+# GL absorbs the Gamma weight and DE includes it in the integrand.
+# SL instead uses a truncated-normal importance proposal.
+# Its proposal-weight second moment requires P > 1/2.
+#-------------------------------------------------------------------------------
 
 # Log-likelihood ----------
-#' log-likelihood for gamma-normal distribution
-#' @param parm all parameters to be estimated
-#' @param nXvar number of main variables (inputs + env. var)
-#' @param nuZUvar number of Zu variables
-#' @param nvZVvar number of Zv variables
-#' @param uHvar matrix of Zu variables
-#' @param vHvar matrix of Zv variables
-#' @param Yvar vector of dependent variable
-#' @param Xvar matrix of main variables
-#' @param S integer for cost/prod estimation
-#' @param wHvar vector of weights (weighted likelihood)
-#' @param N number of observations
-#' @param FiMat matrix of random draws
-#' @noRd
-cgammanormlike <- function(parm, nXvar, nuZUvar, nvZVvar, uHvar,
-  vHvar, Yvar, Xvar, S, N, FiMat, wHvar) {
-  beta <- parm[1:(nXvar)]
-  delta <- parm[(nXvar + 1):(nXvar + nuZUvar)]
-  phi <- parm[(nXvar + nuZUvar + 1):(nXvar + nuZUvar + nvZVvar)]
-  P <- parm[nXvar + nuZUvar + nvZVvar + 1]
-  Wu <- as.numeric(crossprod(matrix(delta), t(uHvar)))
-  Wv <- as.numeric(crossprod(matrix(phi), t(vHvar)))
-  epsilon <- Yvar - as.numeric(crossprod(matrix(beta), t(Xvar)))
-  mui <- -S * epsilon - exp(Wv)/sqrt(exp(Wu))
-  Hi <- numeric(N)
-  for (i in seq_len(N)) {
-    Hi[i] <- mean((mui[i] + sqrt(exp(Wv[i])) * qnorm(FiMat[i,
-      ] + (1 - FiMat[i, ]) * pnorm(-mui[i]/sqrt(exp(Wv[i])))))^(P -
-      1))
+# log-likelihood for gamma-normal distribution (parabolic cylinder function) The
+# PCF integral and normal quadratic are evaluated together.
+# Scores differentiate the shared centered integral by native forward AD.
+cgammanormlikePCF <- function(
+  parm,
+  nXvar,
+  nuZUvar,
+  nvZVvar,
+  uHvar,
+  vHvar,
+  Yvar,
+  Xvar,
+  wHvar,
+  S,
+  logP_bounds = c(-20, 20),
+  gradient = TRUE
+) {
+  N <- length(Yvar)
+  K <- length(parm)
+  if (is.null(wHvar)) {
+    wHvar <- rep(1, N)
   }
-  if (P <= 0) {
-    return(NA)
+  if (length(wHvar) != N || any(!is.finite(wHvar)) || any(wHvar < 0)) {
+    stop("Weights must be finite, nonnegative, and match Yvar.")
   }
-  ll <- -1/2 * P * Wu - log(gamma(P)) + exp(Wv)/(2 * exp(Wu)) +
-    S * epsilon/sqrt(exp(Wu)) + pnorm(-S * epsilon/sqrt(exp(Wv)) -
-    sqrt(exp(Wv)/exp(Wu)), log.p = TRUE) + log(Hi)
-  return(ll * wHvar)
+  if (any(!is.finite(parm))) {
+    return(.sfa_invalid(N, K))
+  }
+  beta <- parm[seq_len(nXvar)]
+  delta <- parm[nXvar + seq_len(nuZUvar)]
+  phi <- parm[nXvar + nuZUvar + seq_len(nvZVvar)]
+  Wu <- drop(uHvar %*% delta)
+  Wv <- drop(vHvar %*% phi)
+  epsilon <- drop(Yvar - Xvar %*% beta)
+  active <- wHvar > 0
+  if (
+    any(!is.finite(Wu[active])) ||
+      any(!is.finite(Wv[active])) ||
+      any(!is.finite(epsilon[active]))
+  ) {
+    return(.sfa_invalid(N, K))
+  }
+  log_P <- parm[nXvar + nuZUvar + nvZVvar + 1L]
+  if (log_P <= logP_bounds[1L] || log_P >= logP_bounds[2L]) {
+    return(.sfa_invalid(N, K))
+  }
+  P <- exp(log_P)
+  inv_sv <- exp(-Wv / 2)
+  q <- S * epsilon * inv_sv
+  ratio <- exp((Wv - Wu) / 2)
+  z <- q + ratio
+  d <- -ratio
+  # Excluded rows do not enter a numerical kernel, even in extreme tails.
+  pc <- list(
+    logvalue = numeric(N),
+    Aeta = numeric(N),
+    Az = numeric(N),
+    Aq = numeric(N),
+    Ad = numeric(N)
+  )
+  if (any(active)) {
+    raw <- tryCatch(
+      pcf_centered_likelihood_cpp(
+        log_P,
+        z[active],
+        q[active],
+        d[active],
+        gradient
+      ),
+      error = function(e) NULL
+    )
+    if (is.null(raw) || any(!is.finite(raw$logvalue))) {
+      return(.sfa_invalid(N, K))
+    }
+    for (nm in names(pc)) {
+      pc[[nm]][active] <- raw[[nm]]
+    }
+  }
+  ll <- (P - 1) * Wv / 2 - .HALF_LOG2PI - P * Wu / 2 + pc$logvalue
+  ll[!active] <- 0
+  if (!gradient) {
+    return(.finish(ll, NULL, wHvar))
+  }
+  # Chain derivatives of the centered log integral.
+  # Its native forward AD follows the same shared algebra as TMB, including the
+  # supplied d=-ratio.
+  score <- cbind(
+    Xvar * (-S * inv_sv * (pc$Az + pc$Aq)),
+    uHvar * (-P / 2 + ratio * (pc$Ad - pc$Az) / 2),
+    vHvar *
+      ((P - 1) / 2 - q * (pc$Az + pc$Aq) / 2 + ratio * (pc$Az - pc$Ad) / 2),
+    log_P = P * (Wv - Wu) / 2 + pc$Aeta
+  )
+  score[!active, ] <- 0
+  .finish(ll, score, wHvar)
+}
+
+# log-likelihood for gamma-normal distribution (generalized Gauss-Laguerre)
+cgammanormlikeGL <- function(
+  parm,
+  nXvar,
+  nuZUvar,
+  nvZVvar,
+  uHvar,
+  vHvar,
+  Yvar,
+  Xvar,
+  wHvar,
+  S,
+  nGL,
+  logP_bounds = c(-20, 20),
+  gradient = TRUE
+) {
+  N <- length(Yvar)
+  K <- length(parm)
+  if (is.null(wHvar)) {
+    wHvar <- rep(1, N)
+  }
+  if (any(!is.finite(parm))) {
+    return(.sfa_invalid(N, K))
+  }
+  beta <- parm[seq_len(nXvar)]
+  delta <- parm[nXvar + seq_len(nuZUvar)]
+  phi <- parm[nXvar + nuZUvar + seq_len(nvZVvar)]
+  log_P <- parm[nXvar + nuZUvar + nvZVvar + 1L]
+  if (log_P <= logP_bounds[1L] || log_P >= logP_bounds[2L]) {
+    return(.sfa_invalid(N, K))
+  }
+  P <- exp(log_P)
+  Wu <- as.numeric(uHvar %*% delta)
+  Wv <- as.numeric(vHvar %*% phi)
+  epsilon <- as.numeric(Yvar - Xvar %*% beta)
+  if (any(!is.finite(Wu)) || any(!is.finite(Wv)) || any(!is.finite(epsilon))) {
+    return(.sfa_invalid(N, K))
+  }
+  inv_sigma_v <- exp(-Wv / 2)
+  su_sv <- S * exp((Wu - Wv) / 2)
+  eps_sv <- epsilon * inv_sigma_v
+  # .gl_deriv_rule takes the shape and anchors at alpha = shape - 1, so it
+  # gets P, not P - 1.
+  # Passing alpha built the rule at P - 2, which integrates x^(P-2) e^-x and,
+  # for P < 1, made alpha < -1 and turned the whole region into a wall of
+  # -1e100.
+  quad <- .gl_deriv_rule(nGL, P)
+  if (is.null(quad)) {
+    return(.sfa_invalid(N, K))
+  }
+  node_x <- quad$x
+  log_w <- quad$log_prob # normalized, as the atomic returns
+  core <- .sfa_quad_core(node_x, log_w, su_sv, eps_sv)
+  ll <- -Wv / 2 + core$log_integral # no lgamma(P): weights are normalized
+  ll[core$bad_row] <- -1e100
+  if (!gradient) {
+    ll <- ll * wHvar
+    ll[wHvar == 0] <- 0
+    return(ll)
+  }
+  # .sfa_quad_scores computes beta = EA * inv_sigma_v, so it is handed the
+  # reciprocal, not sigma_v
+  sc <- .sfa_quad_scores(core, su_sv, eps_sv, inv_sigma_v, node_x, node_x^2)
+  dx_dalpha <- quad$dx_dalpha
+  if (any(!is.finite(dx_dalpha))) {
+    return(.sfa_invalid(N, K))
+  }
+  # node movement: E[-A * su_sv * dx/dalpha], and A is affine in x, so this is
+  # two more matrix-vector products rather than an N x Q product
+  node_score <- -su_sv *
+    (eps_sv * core$pmean(dx_dalpha) + su_sv * core$pmean(node_x * dx_dalpha))
+  weight_score <- core$pmean(quad$dlogprob_dalpha)
+  score_logP <- P * (node_score + weight_score)
+  bad <- core$bad_row |
+    !is.finite(sc$beta) |
+    !is.finite(sc$Wu) |
+    !is.finite(sc$Wv) |
+    !is.finite(score_logP)
+  if (all(bad)) {
+    return(.sfa_invalid(N, K))
+  }
+  score <- cbind(
+    Xvar * sc$beta,
+    uHvar * sc$Wu,
+    vHvar * sc$Wv,
+    log_P = score_logP
+  )
+  score[bad, ] <- 0
+  ll <- ll * wHvar
+  score <- score * wHvar
+  zero <- wHvar == 0
+  ll[zero] <- 0
+  score[zero, ] <- 0
+  attr(ll, "gradient") <- score
+  ll
+}
+
+# log-likelihood for gamma-normal distribution (exp-sinh quadrature)
+cgammanormlikeDE <- function(
+  parm,
+  nXvar,
+  nuZUvar,
+  nvZVvar,
+  uHvar,
+  vHvar,
+  Yvar,
+  Xvar,
+  wHvar,
+  S,
+  de,
+  logP_bounds = c(-20, 20),
+  gradient = TRUE
+) {
+  N <- length(Yvar)
+  K <- length(parm)
+  if (is.null(wHvar)) {
+    wHvar <- rep(1, N)
+  }
+  # (2) accepts either the generator's logt/logw or the backend's
+  # log_x/log_base_weight, and validates once
+  rule <- .de_rule(de)
+  node_t <- rule$x
+  log_x <- rule$log_x
+  if (any(!is.finite(parm))) {
+    return(.sfa_invalid(N, K)) # (1)
+  }
+  beta <- parm[seq_len(nXvar)]
+  delta <- parm[nXvar + seq_len(nuZUvar)]
+  phi <- parm[nXvar + nuZUvar + seq_len(nvZVvar)]
+  log_P <- parm[nXvar + nuZUvar + nvZVvar + 1L]
+  # DE previously had no bound on log_P while the other two did
+  if (log_P <= logP_bounds[1L] || log_P >= logP_bounds[2L]) {
+    return(.sfa_invalid(N, K)) # (1)
+  }
+  P <- exp(log_P)
+  Wu <- as.numeric(uHvar %*% delta)
+  Wv <- as.numeric(vHvar %*% phi)
+  epsilon <- as.numeric(Yvar - Xvar %*% beta)
+  if (any(!is.finite(Wu)) || any(!is.finite(Wv)) || any(!is.finite(epsilon))) {
+    return(.sfa_invalid(N, K)) # (1)
+  }
+  inv_sigma_v <- exp(-Wv / 2)
+  su_sv <- S * exp((Wu - Wv) / 2)
+  eps_sv <- epsilon * inv_sigma_v
+  # the DE weight already carries the exp-sinh Jacobian t, so the whole
+  # t^(P-1) e^(-t) factor folds in here.
+  # This is term for term what sfa_kernel::de_prepare computes on the TMB side:
+  # node_kernel = de_logw + (P - 1) * de_logt - t_node
+  log_node_w <- rule$log_base_weight + P * log_x - node_t
+  core <- .sfa_quad_core(node_t, log_node_w, su_sv, eps_sv)
+  ll <- -lgamma(P) - Wv / 2 + core$log_integral
+  ll[core$bad_row] <- -1e100
+  if (!gradient) {
+    ll <- ll * wHvar
+    ll[wHvar == 0] <- 0
+    return(ll)
+  }
+  # (3) inv_sigma_v, not sigma_v: the helper multiplies by what it is given
+  sc <- .sfa_quad_scores(core, su_sv, eps_sv, inv_sigma_v, node_t, node_t^2)
+  # the nodes do not move with P here, so the log(P) score is the plain exact
+  # derivative P * (E[log t] - digamma(P))
+  score_logP <- P * (core$pmean(log_x) - digamma(P))
+  bad <- core$bad_row |
+    !is.finite(sc$beta) |
+    !is.finite(sc$Wu) |
+    !is.finite(sc$Wv) |
+    !is.finite(score_logP)
+  if (all(bad)) {
+    return(.sfa_invalid(N, K)) # (1)
+  }
+  score <- cbind(
+    Xvar * sc$beta,
+    uHvar * sc$Wu,
+    vHvar * sc$Wv,
+    log_P = score_logP
+  )
+  score[bad, ] <- 0
+  ll <- ll * wHvar
+  score <- score * wHvar
+  zero <- wHvar == 0
+  ll[zero] <- 0
+  score[zero, ] <- 0
+  colnames(score) <- c(
+    colnames(Xvar),
+    paste0("Zu_", colnames(uHvar)),
+    paste0("Zv_", colnames(vHvar)),
+    "log_P"
+  )
+  attr(ll, "gradient") <- score
+  ll
+}
+
+# log-likelihood for gamma-normal distribution (simulated likelihood)
+cgammanormlikeSL <- function(
+  parm,
+  nXvar,
+  nuZUvar,
+  nvZVvar,
+  uHvar,
+  vHvar,
+  Yvar,
+  Xvar,
+  wHvar,
+  S,
+  intControl = list(),
+  logP_bounds = c(-20, 20),
+  gradient = TRUE
+) {
+  N <- length(Yvar)
+  K <- length(parm)
+  if (is.null(wHvar)) {
+    wHvar <- rep(1, N)
+  }
+  if (any(!is.finite(parm))) {
+    return(.sfa_invalid(N, K))
+  }
+  # reject the trial point here rather than after Nsim draws, exactly as the
+  # PCF, GL and DE routes do;
+  # the C++ guard below is the second line of defence
+  log_P <- parm[nXvar + nuZUvar + nvZVvar + 1L]
+  if (log_P <= logP_bounds[1L] || log_P >= logP_bounds[2L]) {
+    return(.sfa_invalid(N, K))
+  }
+  # the backend already filters, but a direct call may carry nGL or de:
+  # .normalize_sl_control stops on any unknown name
+  ctl <- .normalize_sl_control(intControl[
+    intersect(
+      names(intControl),
+      c("nSim", "simType", "seed", "prime", "burn", "leap")
+    )
+  ])
+  ans <- .sfa_sl_stream_call(
+    "cgammanormlikeSL_stream_cpp",
+    ctl,
+    parm = parm,
+    Xvar = Xvar,
+    uHvar = uHvar,
+    vHvar = vHvar,
+    Yvar = Yvar,
+    S = S,
+    wHvar = wHvar,
+    nXvar = nXvar,
+    nuZUvar = nuZUvar,
+    nvZVvar = nvZVvar,
+    logShape_min = logP_bounds[1L],
+    logShape_max = logP_bounds[2L],
+    return_efficiency = FALSE
+  )
+  ll <- as.numeric(ans$ll)
+  score <- ans$gradient
+  # The C++ marks a failed observation with ll = -1e100 and an NA gradient
+  # row.
+  # A finite objective with an unusable derivative is the one combination an
+  # optimizer cannot recover from, so the row is zeroed.
+  bad <- !is.finite(ll) | ll <= -1e99 | !is.finite(rowSums(score))
+  if (any(bad)) {
+    ll[bad] <- -1e100
+    score[bad, ] <- 0
+  }
+  colnames(score) <- c(
+    colnames(Xvar),
+    paste0("Zu_", colnames(uHvar)),
+    paste0("Zv_", colnames(vHvar)),
+    "log_P"
+  )
+  if (!gradient) {
+    return(ll)
+  }
+  attr(ll, "gradient") <- score
+  ll
 }
 
 # starting value for the log-likelihood ----------
-#' starting values for gamma-normal distribution
-#' @param olsObj OLS object
-#' @param epsiRes residuals from OLS
-#' @param S integer for cost/prod estimation
-#' @param nuZUvar number of Zu variables
-#' @param nvZVvar number of Zv variables
-#' @param uHvar matrix of Zu variables
-#' @param vHvar matrix of Zv variables
-#' @noRd
-cstgammanorm <- function(olsObj, epsiRes, S, nuZUvar, uHvar,
-  nvZVvar, vHvar) {
-  m2 <- sum(epsiRes^2)/length(epsiRes)
-  m3 <- sum(epsiRes^3)/length(epsiRes)
-  if (S * m3 > 0) {
-    varu <- (abs((-S * m3/2)))^(2/3)
+# starting values for gamma-normal distribution
+cstgammanorm <- function(olsObj, epsiRes, nuZUvar, uHvar, nvZVvar, vHvar, S) {
+  n <- length(epsiRes)
+  m2 <- sum(epsiRes^2) / n
+  m3 <- sum(epsiRes^3) / n
+  m4 <- sum(epsiRes^4) / n
+  ## ---- method of moments, solved in closed form ----------
+  ## u ~ Gamma(P, sigma_u);
+  ## with A = Var(u) = P sigma_u^2 the fourth-moment
+  ## equation collapses to m4 - 3 m2^2 = 6 A sigma_u^2 once m2 is imposed,
+  ## and the three equations invert exactly.
+  ## No optimizer involved.
+  k <- m4 - 3 * m2^2
+  A <- if (k > 0) 1.5 * m3^2 / k else Inf
+  ## A has to leave room for sigma_v^2.
+  ## Clipping it keeps m2 and |m3| matched exactly, because sigma_u and P are
+  ## rebuilt from the clipped A, and gives up only on m4.
+  ## The upper limit 0.95 was the best of 0.80 / 0.90 / 0.95 /
+  ## 0.99 on simulated data;
+  ## the choice is not delicate.
+  A <- min(max(A, 1e-8 * m2), 0.95 * m2)
+  ## no usable third moment: nothing to inform the asymmetry, so split the
+  ## variance evenly and start from the exponential
+  mom_ok <- TRUE
+  mom_reason <- NULL
+  P_clamped <- FALSE
+  if (abs(m3) > 1e-6 * m2^1.5) {
+    sigma_u <- abs(m3) / (2 * A)
+    varu <- sigma_u^2
+    P <- A / varu
+    varv <- m2 - A
   } else {
-    varu <- (-S * m3/2)^(2/3)
+    P <- 1
+    varu <- 0.5 * m2
+    varv <- 0.5 * m2
+    mom_ok <- FALSE
+    mom_reason <- paste0(
+      "the residuals are almost exactly symmetric, so nothing informs the ",
+      "asymmetry; the variance is split evenly and P starts at the ",
+      "exponential value 1"
+    )
   }
-  if (m2 < varu) {
-    varv <- abs(m2 - varu)
-  } else {
-    varv <- m2 - varu
+  ## P is weakly identified -- m3 and m4 both vanish as P grows at fixed
+  ## Var(u) -- so a loose guard, rebuilding sigma_u from the third moment so
+  ## the triple stays coherent.
+  ## It binds in about 2% of simulated samples (1st and 99th percentiles of
+  ## P-hat were 0.11 and 21 over 6400 draws).
+  if (P < 0.05 || P > 100) {
+    P_clamped <- TRUE
+    mom_ok <- FALSE
+    mom_reason <- paste0(
+      "the moment solve gave P = ",
+      signif(P, 4),
+      ", outside [0.05, 100]; P is weakly identified because m3 and m4 both ",
+      "vanish as P grows at fixed Var(u), so it is clamped and sigma_u is ",
+      "rebuilt from the third moment"
+    )
+    P <- min(max(P, 0.05), 100)
+    varu <- (abs(m3) / (2 * P))^(2 / 3)
+    varv <- max(m2 - P * varu, 0.05 * m2)
   }
-  dep_u <- 1/2 * log((epsiRes^2 - varv)^2)
-  dep_v <- 1/2 * log((epsiRes^2 - varu)^2)
+  log_P <- log(P)
+  ## ---- OLS for the heteroscedasticity parameters ----------
+  ## Var(u) = P sigma_u^2 for the gamma, so the factors are 1/P and P.
+  ## The
+  ## earlier version used pi/(pi-2) and (1 - 2/pi), which belong to the half
+  ## normal.
   reg_hetu <- if (nuZUvar == 1) {
-    lm(log(varu) ~ 1)
+    list(coefficients = log(varu))
   } else {
-    lm(dep_u ~ ., data = as.data.frame(uHvar[, 2:nuZUvar,
-      drop = FALSE]))
+    lm(
+      .safe_log_abs((epsiRes^2 - varv) / P) ~ .,
+      data = as.data.frame(uHvar[, 2:nuZUvar, drop = FALSE])
+    )
   }
   if (any(is.na(reg_hetu$coefficients))) {
-    stop("At least one of the OLS coefficients of 'uhet' is NA: ",
-      paste(colnames(uHvar)[is.na(reg_hetu$coefficients)],
-        collapse = ", "), ". This may be due to a singular matrix due to potential perfect multicollinearity",
-      call. = FALSE)
+    stop(
+      "At least one of the OLS coefficients of 'uhet' is NA: ",
+      paste(colnames(uHvar)[is.na(reg_hetu$coefficients)], collapse = ", "),
+      paste0(
+        ". ",
+        "Check for perfect multicollinearity."
+      ),
+      call. = FALSE
+    )
   }
   reg_hetv <- if (nvZVvar == 1) {
-    lm(log(varv) ~ 1)
+    list(coefficients = log(varv))
   } else {
-    lm(dep_v ~ ., data = as.data.frame(vHvar[, 2:nvZVvar,
-      drop = FALSE]))
+    lm(
+      .safe_log_abs(epsiRes^2 - P * varu) ~ .,
+      data = as.data.frame(vHvar[, 2:nvZVvar, drop = FALSE])
+    )
   }
   if (any(is.na(reg_hetv$coefficients))) {
-    stop("at least one of the OLS coefficients of 'vhet' is NA: ",
-      paste(colnames(vHvar)[is.na(reg_hetv$coefficients)],
-        collapse = ", "), ". This may be due to a singular matrix due to potential perfect multicollinearity",
-      call. = FALSE)
+    stop(
+      "At least one of the OLS coefficients of 'vhet' is NA: ",
+      paste(colnames(vHvar)[is.na(reg_hetv$coefficients)], collapse = ", "),
+      paste0(
+        ". ",
+        "Check for perfect multicollinearity."
+      ),
+      call. = FALSE
+    )
   }
   delta <- coefficients(reg_hetu)
   names(delta) <- paste0("Zu_", colnames(uHvar))
   phi <- coefficients(reg_hetv)
   names(phi) <- paste0("Zv_", colnames(vHvar))
-  if (names(olsObj)[1] == "(Intercept)") {
-    beta <- c(olsObj[1] + S * sqrt(varu), olsObj[-1])
+  if (isTRUE(names(olsObj)[1] == "(Intercept)")) {
+    # E[u] = P * sigma_u
+    beta <- c(olsObj[1] + S * P * sqrt(varu), olsObj[-1])
   } else {
     beta <- olsObj
   }
-  return(c(beta, delta, phi, P = 1))
+  return(.sfa_mom_attach(
+    c(beta, delta, phi, log_P = log_P),
+    family = "gamma",
+    exact = mom_ok,
+    reason = mom_reason,
+    detail = list(
+      P = P,
+      P_clamped = P_clamped,
+      varu = varu,
+      varv = varv,
+      A = A,
+      m2 = m2,
+      m3 = m3,
+      m4 = m4
+    )
+  ))
 }
 
-# Gradient of the likelihood function ----------
-#' gradient for gamma-normal distribution
-#' @param parm all parameters to be estimated
-#' @param nXvar number of main variables (inputs + env. var)
-#' @param nuZUvar number of Zu variables
-#' @param nvZVvar number of Zv variables
-#' @param uHvar matrix of Zu variables
-#' @param vHvar matrix of Zv variables
-#' @param Yvar vector of dependent variable
-#' @param Xvar matrix of main variables
-#' @param S integer for cost/prod estimation
-#' @param wHvar vector of weights (weighted likelihood)
-#' @param N number of observations
-#' @param FiMat matrix of random draws
-#' @noRd
-cgradgammanormlike <- function(parm, nXvar, nuZUvar, nvZVvar,
-  uHvar, vHvar, Yvar, Xvar, S, N, FiMat, wHvar) {
-  beta <- parm[1:(nXvar)]
-  delta <- parm[(nXvar + 1):(nXvar + nuZUvar)]
-  phi <- parm[(nXvar + nuZUvar + 1):(nXvar + nuZUvar + nvZVvar)]
-  P <- parm[nXvar + nuZUvar + nvZVvar + 1]
-  Wu <- as.numeric(crossprod(matrix(delta), t(uHvar)))
-  Wv <- as.numeric(crossprod(matrix(phi), t(vHvar)))
-  epsilon <- Yvar - as.numeric(crossprod(matrix(beta), t(Xvar)))
-  wuwv <- sqrt(exp(Wv)/exp(Wu))
-  dwuwv <- dnorm(-(S * (epsilon)/exp(Wv/2) + wuwv))
-  pwuwv <- pnorm(-(S * (epsilon)/exp(Wv/2) + wuwv))
-  depsi <- dnorm((exp(Wv)/exp(Wu/2) + S * (epsilon))/exp(Wv/2))
-  pepsi <- pnorm((exp(Wv)/exp(Wu/2) + S * (epsilon))/exp(Wv/2))
-  sigx1 <- (exp(Wv)/exp(Wu/2) + S * (epsilon))
-  sigx2 <- (dwuwv/(exp(Wv/2) * pwuwv) - 1/exp(Wu/2))
-  sigx3 <- (dwuwv/(exp(Wu) * pwuwv * wuwv))
-  sigx4 <- (0.5 * sigx3 - 2 * (exp(Wu)/(2 * exp(Wu))^2)) *
-    exp(Wv)
-  sigx5 <- (sigx4 - (0.5 * (S * (epsilon)/exp(Wu/2)) + 0.5 *
-    P))
-  sigx6 <- (exp(Wv)/(2 * exp(Wu)) - (0.5 * (exp(Wv)/(exp(Wu) *
-    wuwv)) - 0.5 * (S * (epsilon)/exp(Wv/2))) * dwuwv/pwuwv)
-  F1 <- sweep((1 - FiMat), MARGIN = 1, STATS = pepsi, FUN = "*") +
-    FiMat
-  dqF1 <- dnorm(qnorm(F1))
-  F2 <- sweep(qnorm(F1), MARGIN = 1, STATS = exp(Wv/2), FUN = "*")
-  F3 <- sweep(F2, MARGIN = 1, STATS = sigx1, FUN = "-")
-  sumF3 <- apply(F3^(P - 1), 1, sum)
-  F4 <- sweep((1 - FiMat)/dqF1, MARGIN = 1, STATS = depsi,
-    FUN = "*")
-  F5 <- sweep((0.5 - 0.5 * (F4)) * (F3)^(P - 2) * (P - 1),
-    MARGIN = 1, STATS = exp(Wv)/exp(Wu/2), FUN = "*")
-  F6 <- sweep(F4, MARGIN = 1, STATS = exp(Wv)/exp(Wu/2) - 0.5 *
-    sigx1, FUN = "*") + 0.5 * (F2)
-  F7 <- sweep(F6, MARGIN = 1, STATS = exp(Wv)/exp(Wu/2), FUN = "-") *
-    F3^(P - 2) * (P - 1)
-  gx <- matrix(nrow = N, ncol = nXvar)
-  for (k in seq_len(nXvar)) {
-    gx[, k] <- apply(sweep(S * (1 - F4) * F3^(P - 2) * (P -
-      1), MARGIN = 1, STATS = Xvar[, k], FUN = "*"), 1,
-      sum)/sumF3
+# Conditional mode of gamma-normal inefficiency ----------
+# For P > 1, solve t^2 + alpha*t - (P - 1) = 0 with t = u/sigma_v.
+# For P < 1, the density diverges at zero and the boundary mode is zero.
+# At P = 1, use the exponential mode max(0, -sigma_v*alpha).
+# Handle that case explicitly where the rationalized quadratic formula would
+# give 0/0.
+.gamma_cond_mode <- function(P, z, sigma_v) {
+  if (P < 1) {
+    return(numeric(length(z)))
   }
-  gx <- sweep(Xvar, MARGIN = 1, STATS = S * sigx2, FUN = "*") +
-    gx
-  gu <- matrix(nrow = N, ncol = nuZUvar)
-  for (k in seq_len(nuZUvar)) {
-    gu[, k] <- apply(sweep(F5, MARGIN = 1, STATS = uHvar[,
-      k], FUN = "*"), 1, sum)/sumF3
-  }
-  gu <- sweep(uHvar, MARGIN = 1, STATS = sigx5, FUN = "*") +
-    gu
-  gv <- matrix(nrow = N, ncol = nvZVvar)
-  for (k in seq_len(nvZVvar)) {
-    gv[, k] <- apply(sweep(F7, MARGIN = 1, STATS = vHvar[,
-      k], FUN = "*"), 1, sum)/sumF3
-  }
-  gv <- sweep(vHvar, MARGIN = 1, STATS = sigx6, FUN = "*") +
-    gv
-  gradll <- cbind(gx, gu, gv, (apply((F3)^(P - 1) * log(F3),
-    1, sum)/sumF3 - (0.5 * (Wu) + digamma(P))))
-  return(sweep(gradll, MARGIN = 1, STATS = wHvar, FUN = "*"))
-}
-
-# Hessian of the likelihood function ----------
-#' hessian for gamma-normal distribution
-#' @param parm all parameters to be estimated
-#' @param nXvar number of main variables (inputs + env. var)
-#' @param nuZUvar number of Zu variables
-#' @param nvZVvar number of Zv variables
-#' @param uHvar matrix of Zu variables
-#' @param vHvar matrix of Zv variables
-#' @param Yvar vector of dependent variable
-#' @param Xvar matrix of main variables
-#' @param S integer for cost/prod estimation
-#' @param wHvar vector of weights (weighted likelihood)
-#' @param N number of observations
-#' @param FiMat matrix of random draws
-#' @noRd
-chessgammanormlike <- function(parm, nXvar, nuZUvar, nvZVvar,
-  uHvar, vHvar, Yvar, Xvar, S, N, FiMat, wHvar) {
-  beta <- parm[1:(nXvar)]
-  delta <- parm[(nXvar + 1):(nXvar + nuZUvar)]
-  phi <- parm[(nXvar + nuZUvar + 1):(nXvar + nuZUvar + nvZVvar)]
-  P <- parm[nXvar + nuZUvar + nvZVvar + 1]
-  Wu <- as.numeric(crossprod(matrix(delta), t(uHvar)))
-  Wv <- as.numeric(crossprod(matrix(phi), t(vHvar)))
-  epsilon <- Yvar - as.numeric(crossprod(matrix(beta), t(Xvar)))
-  ewv <- exp(Wv)
-  ewu <- exp(Wu)
-  ewv_h <- exp(Wv/2)
-  ewu_h <- exp(Wu/2)
-  wuwv <- sqrt(ewv/ewu)
-  dwuwv <- dnorm(-(S * (epsilon)/ewv_h + wuwv))
-  pwuwv <- pnorm(-(S * (epsilon)/ewv_h + wuwv))
-  depsi <- dnorm((ewv/ewu_h + S * (epsilon))/ewv_h)
-  pepsi <- pnorm((ewv/ewu_h + S * (epsilon))/ewv_h)
-  sigx1 <- (ewv/ewu_h + S * (epsilon))
-  Q <- dim(FiMat)[2]
-  F1 <- sweep((1 - FiMat), MARGIN = 1, STATS = pepsi, FUN = "*") +
-    FiMat
-  qF1 <- qnorm(F1)
-  dqF1 <- dnorm(qF1)
-  F2 <- sweep(qF1, MARGIN = 1, STATS = ewv_h, FUN = "*")
-  F3 <- sweep(F2, MARGIN = 1, STATS = sigx1, FUN = "-")
-  sumF3 <- apply(F3^(P - 1), 1, sum)
-  F4 <- sweep((1 - FiMat)/dqF1, MARGIN = 1, STATS = depsi,
-    FUN = "*")
-  F5 <- sweep((0.5 - 0.5 * (F4)) * (F3)^(P - 2) * (P - 1),
-    MARGIN = 1, STATS = ewv/ewu_h, FUN = "*")
-  F6 <- sweep(F4, MARGIN = 1, STATS = ewv/ewu_h - 0.5 * sigx1,
-    FUN = "*") + 0.5 * (F2)
-  F7 <- sweep(F6, MARGIN = 1, STATS = ewv/ewu_h, FUN = "-") *
-    F3^(P - 2) * (P - 1)
-  F8 <- sweep((1 - FiMat) * dqF1 * qF1/dqF1^2, MARGIN = 1,
-    STATS = depsi, FUN = "*")
-  F9 <- sweep((-F8), MARGIN = 1, STATS = sigx1/ewv_h, FUN = "+")
-  F10 <- sweep((1 - FiMat) * (F3)^(P - 2)/(dqF1), MARGIN = 1,
-    STATS = depsi/ewv_h, FUN = "*")
-  F11 <- ((F3)^(P - 2) + (F3)^(P - 2) * log(F3) * (P - 1))
-  F12 <- sweep((F6), MARGIN = 1, STATS = ewv/ewu_h, FUN = "-")
-  F13 <- sweep(F9 * (1 - FiMat) * (F3)^(P - 2)/(dqF1), MARGIN = 1,
-    STATS = depsi * (ewv/ewu_h - 0.5 * sigx1)/ewv_h, FUN = "*")
-  F14 <- sweep((-0.5 * (F8)), MARGIN = 1, STATS = 0.5 * (sigx1/ewv_h),
-    FUN = "+")
-  F15 <- sweep(((0.5 - 0.5 * F4)^2 * (F3)^(P - 3) * (P - 2) -
-    0.5 * (F14 * F10)), MARGIN = 1, STATS = ewv/ewu_h, FUN = "*")
-  F16 <- sweep(F14, MARGIN = 1, STATS = (ewv/ewu_h - 0.5 *
-    sigx1)/ewv_h, FUN = "*")
-  F17 <- sweep((F8), MARGIN = 1, STATS = sigx1/ewv_h, FUN = "-")
-  F18 <- sweep(F17, MARGIN = 1, STATS = (ewv/ewu_h - 0.5 *
-    sigx1)^2/ewv_h, FUN = "*")
-  F19 <- sweep((F18), MARGIN = 1, STATS = 0.5 * (ewv/ewu_h),
-    FUN = "+")
-  F20 <- sweep(0.5 * (F6), MARGIN = 1, STATS = ewv/ewu_h, FUN = "-")
-  sigx7 <- (S * (epsilon)/ewv_h + wuwv)
-  sumF3H <- apply((F3)^(P - 1) * log(F3), 1, sum)
-  X1 <- matrix(nrow = N, ncol = nXvar)
-  X2 <- matrix(nrow = N, ncol = nXvar)
-  X3 <- matrix(nrow = N, ncol = nXvar)
-  for (k in seq_len(nXvar)) {
-    X1[, k] <- apply(sweep(S * (1 - F4) * F3^(P - 2) * (P -
-      1), MARGIN = 1, STATS = Xvar[, k], FUN = "*"), 1,
-      sum)/sumF3
-    X2[, k] <- apply(sweep(S * (1 - F4) * (F3)^(P - 2) *
-      (P - 1), MARGIN = 1, STATS = Xvar[, k], FUN = "*"),
-      1, sum)/sumF3
-    X3[, k] <- apply(sweep(S * F11 * (1 - F4), MARGIN = 1,
-      STATS = Xvar[, k], FUN = "*"), 1, sum)/sumF3
-  }
-  ZU1 <- matrix(nrow = N, ncol = nuZUvar)
-  ZU2 <- matrix(nrow = N, ncol = nuZUvar)
-  for (k in seq_len(nuZUvar)) {
-    ZU1[, k] <- apply(sweep(F5, MARGIN = 1, STATS = uHvar[,
-      k], FUN = "*"), 1, sum)/sumF3
-    ZU2[, k] <- apply(sweep(F11 * (0.5 - 0.5 * F4), MARGIN = 1,
-      STATS = uHvar[, k] * ewv/ewu_h, FUN = "*"), 1, sum)/sumF3
-  }
-  ZV1 <- matrix(nrow = N, ncol = nvZVvar)
-  ZV2 <- matrix(nrow = N, ncol = nvZVvar)
-  for (k in seq_len(nvZVvar)) {
-    ZV1[, k] <- apply(sweep(F7, MARGIN = 1, STATS = vHvar[,
-      k], FUN = "*"), 1, sum)/sumF3
-    ZV2[, k] <- apply(sweep(F12 * F11, MARGIN = 1, STATS = vHvar[,
-      k], FUN = "*"), 1, sum)/sumF3
-  }
-  HX1 <- list()
-  HXU1 <- list()
-  HXV1 <- list()
-  HU1 <- list()
-  HUV1 <- list()
-  HV1 <- list()
-  for (r in seq_len(Q)) {
-    HX1[[r]] <- crossprod(sweep(Xvar, MARGIN = 1, STATS = wHvar *
-      ((1 - F4)^2 * (F3)^(P - 3) * (P - 2) - F9 * F10)[,
-        r] * (P - 1)/sumF3, FUN = "*"), Xvar)
-    HXU1[[r]] <- crossprod(sweep(Xvar, MARGIN = 1, STATS = S *
-      wHvar * ((0.5 - 0.5 * F4) * (1 - F4) * (F3)^(P -
-      3) * (P - 2) - 0.5 * (F9 * F10))[, r] * ewv * (P -
-      1)/ewu_h/sumF3, FUN = "*"), uHvar)
-    HXV1[[r]] <- crossprod(sweep(Xvar, MARGIN = 1, STATS = S *
-      wHvar * (F12 * (1 - F4) * (F3)^(P - 3) * (P - 2) +
-      F13)[, r] * (P - 1)/sumF3, FUN = "*"), vHvar)
-    HU1[[r]] <- crossprod(sweep(uHvar, MARGIN = 1, STATS = wHvar *
-      (F15 - 0.5 * ((0.5 - 0.5 * F4) * (F3)^(P - 2)))[,
-        r] * ewv * (P - 1)/ewu_h/sumF3, FUN = "*"), uHvar)
-    HUV1[[r]] <- crossprod(sweep(uHvar, MARGIN = 1, STATS = wHvar *
-      (((F16 - 0.5) * F4 + 0.5) * (F3)^(P - 2) + F12 *
-        (0.5 - 0.5 * F4) * (F3)^(P - 3) * (P - 2))[,
-        r] * ewv * (P - 1)/ewu_h/sumF3, FUN = "*"), vHvar)
-    HV1[[r]] <- crossprod(sweep(vHvar, MARGIN = 1, STATS = wHvar *
-      ((F19 * F4 + F20) * (F3)^(P - 2) + F12^2 * (F3)^(P -
-        3) * (P - 2))[, r] * (P - 1)/sumF3, FUN = "*"),
-      vHvar)
-  }
-  hessll <- matrix(nrow = nXvar + nuZUvar + nvZVvar + 1, ncol = nXvar +
-    nuZUvar + nvZVvar + 1)
-  hessll[1:nXvar, 1:nXvar] <- Reduce("+", HX1) - crossprod(sweep(X2,
-    MARGIN = 1, STATS = wHvar/sumF3^2, FUN = "*"), X2) +
-    crossprod(sweep(Xvar, MARGIN = 1, STATS = wHvar * (sigx7/(ewv_h^2 *
-      pwuwv) - dwuwv/(ewv_h * pwuwv)^2) * dwuwv, FUN = "*"),
-      Xvar)
-  hessll[1:nXvar, (nXvar + 1):(nXvar + nuZUvar)] <- Reduce("+",
-    HXU1) - crossprod(sweep(X2, MARGIN = 1, STATS = wHvar/sumF3,
-    FUN = "*"), ZU1) + crossprod(sweep(Xvar, MARGIN = 1,
-    STATS = S * wHvar * (0.5 * ((sigx7/(ewu * pwuwv * wuwv) -
-      dwuwv * ewu * wuwv/(ewu * pwuwv * wuwv)^2) * dwuwv *
-      ewv/ewv_h) + 0.5/ewu_h), FUN = "*"), uHvar)
-  hessll[1:nXvar, (nXvar + nuZUvar + 1):(nXvar + nuZUvar +
-    nvZVvar)] <- Reduce("+", HXV1) - crossprod(sweep(X2,
-    MARGIN = 1, STATS = wHvar/sumF3, FUN = "*"), ZV1) - crossprod(sweep(Xvar,
-    MARGIN = 1, STATS = S * wHvar * ((0.5 * (ewv/(ewu * wuwv)) -
-      0.5 * (S * (epsilon)/ewv_h)) * (S * (epsilon)/ewv_h +
-      wuwv - dwuwv/pwuwv) + 0.5) * dwuwv/(ewv_h * pwuwv),
-    FUN = "*"), vHvar)
-  hessll[1:nXvar, nXvar + nuZUvar + nvZVvar + 1] <- colSums(sweep(X3,
-    MARGIN = 1, STATS = wHvar, FUN = "*") - sweep(X1, MARGIN = 1,
-    STATS = wHvar * sumF3H/sumF3, FUN = "*"))
-  hessll[(nXvar + 1):(nXvar + nuZUvar), (nXvar + 1):(nXvar +
-    nuZUvar)] <- Reduce("+", HU1) - crossprod(sweep(ZU1,
-    MARGIN = 1, STATS = wHvar/sumF3, FUN = "*"), ZU1) + crossprod(sweep(uHvar,
-    MARGIN = 1, STATS = wHvar * ((0.5 * ((0.5 * (sigx7/(ewu *
-      pwuwv)) - ((0.5 * (dwuwv * ewv/wuwv) + ewu * pwuwv) *
-      wuwv - 0.5 * (ewv * pwuwv/wuwv))/(ewu * pwuwv * wuwv)^2) *
-      dwuwv) - 2 * ((1 - 8 * (ewu^2/(2 * ewu)^2)) * ewu/(2 *
-      ewu)^2)) * ewv + 0.25 * (S * (epsilon)/ewu_h)), FUN = "*"),
-    uHvar)
-  hessll[(nXvar + 1):(nXvar + nuZUvar), (nXvar + nuZUvar +
-    1):(nXvar + nuZUvar + nvZVvar)] <- Reduce("+", HUV1) -
-    crossprod(sweep(ZU1, MARGIN = 1, STATS = wHvar/sumF3,
-      FUN = "*"), ZV1) - crossprod(sweep(uHvar, MARGIN = 1,
-    STATS = wHvar * (((0.5 * (ewv/(ewu * wuwv)) - 0.5 * (S *
-      (epsilon)/ewv_h)) * (0.5 * sigx7 - 0.5 * (dwuwv/pwuwv))/(ewu *
-      wuwv) - 0.5 * ((ewu * wuwv - 0.5 * (ewv/wuwv))/(ewu *
-      wuwv)^2)) * dwuwv/pwuwv + 2 * (ewu/(2 * ewu)^2)) *
-      ewv, FUN = "*"), vHvar)
-  hessll[(nXvar + 1):(nXvar + nuZUvar), nXvar + nuZUvar + nvZVvar +
-    1] <- colSums(sweep(ZU2, MARGIN = 1, STATS = wHvar, FUN = "*") -
-    sweep(ZU1, MARGIN = 1, STATS = wHvar * sumF3H/sumF3,
-      FUN = "*") - 0.5 * sweep(uHvar, MARGIN = 1, STATS = wHvar,
-    FUN = "*"))
-  hessll[(nXvar + nuZUvar + 1):(nXvar + nuZUvar + nvZVvar),
-    (nXvar + nuZUvar + 1):(nXvar + nuZUvar + nvZVvar)] <- Reduce("+",
-    HV1) - crossprod(sweep(ZV1, MARGIN = 1, STATS = wHvar/sumF3,
-    FUN = "*"), ZV1) + crossprod(sweep(vHvar, MARGIN = 1,
-    STATS = wHvar * (ewv/(2 * ewu) - ((0.5 * (ewv/(ewu *
-      wuwv)) - 0.5 * (S * (epsilon)/ewv_h))^2 * (dwuwv/pwuwv -
-      sigx7) + 0.25 * (S * (epsilon)/ewv_h) + 0.5 * ((1/ewu -
-      0.5 * (ewv/(ewu * wuwv)^2)) * ewv/wuwv)) * dwuwv/pwuwv),
-    FUN = "*"), vHvar)
-  hessll[(nXvar + nuZUvar + 1):(nXvar + nuZUvar + nvZVvar),
-    nXvar + nuZUvar + nvZVvar + 1] <- colSums(sweep(ZV2,
-    MARGIN = 1, STATS = wHvar, FUN = "*") - sweep(ZV1, MARGIN = 1,
-    STATS = wHvar * sumF3H/sumF3, FUN = "*"))
-  hessll[nXvar + nuZUvar + nvZVvar + 1, nXvar + nuZUvar + nvZVvar +
-    1] <- sum(((apply((F3)^(P - 1) * log(F3)^2, 1, sum) -
-    sumF3H^2/sumF3)/sumF3 - trigamma(P)) * wHvar)
-  hessll[lower.tri(hessll)] <- t(hessll)[lower.tri(hessll)]
-  # hessll <- (hessll + (hessll))/2
-  return(hessll)
-}
-
-# Optimization using different algorithms ----------
-#' optimizations solve for gamma-normal distribution
-#' @param start starting value for optimization
-#' @param olsParam OLS coefficients
-#' @param dataTable dataframe contains id of observations
-#' @param nXvar number of main variables (inputs + env. var)
-#' @param nuZUvar number of Zu variables
-#' @param nvZVvar number of Zv variables
-#' @param uHvar matrix of Zu variables
-#' @param vHvar matrix of Zv variables
-#' @param Yvar vector of dependent variable
-#' @param Xvar matrix of main variables
-#' @param S integer for cost/prod estimation
-#' @param wHvar vector of weights (weighted likelihood)
-#' @param N number of observations
-#' @param FiMat matrix of random draws
-#' @param method algorithm for solver
-#' @param printInfo logical print info during optimization
-#' @param itermax maximum iteration
-#' @param stepmax stepmax for ucminf
-#' @param tol parameter tolerance
-#' @param gradtol gradient tolerance
-#' @param hessianType how hessian is computed
-#' @param qac qac option for maxLik
-#' @noRd
-gammanormAlgOpt <- function(start, olsParam, dataTable, S, nXvar,
-  N, FiMat, uHvar, nuZUvar, vHvar, nvZVvar, Yvar, Xvar, wHvar,
-  method, printInfo, itermax, stepmax, tol, gradtol, hessianType,
-  qac) {
-  startVal <- if (!is.null(start))
-    start else cstgammanorm(olsObj = olsParam, epsiRes = dataTable[["olsResiduals"]],
-    S = S, uHvar = uHvar, nuZUvar = nuZUvar, vHvar = vHvar,
-    nvZVvar = nvZVvar)
-  startLoglik <- sum(cgammanormlike(startVal, nXvar = nXvar,
-    nuZUvar = nuZUvar, nvZVvar = nvZVvar, uHvar = uHvar,
-    vHvar = vHvar, Yvar = Yvar, Xvar = Xvar, S = S, N = N,
-    FiMat = FiMat, wHvar = wHvar))
-  if (method %in% c("bfgs", "bhhh", "nr", "nm", "cg", "sann")) {
-    maxRoutine <- switch(method, bfgs = function(...) maxLik::maxBFGS(...),
-      bhhh = function(...) maxLik::maxBHHH(...), nr = function(...) maxLik::maxNR(...),
-      nm = function(...) maxLik::maxNM(...), cg = function(...) maxLik::maxCG(...),
-      sann = function(...) maxLik::maxSANN(...))
-    method <- "maxLikAlgo"
-  }
-  mleObj <- switch(method, ucminf = ucminf::ucminf(par = startVal,
-    fn = function(parm) -sum(cgammanormlike(parm, nXvar = nXvar,
-      nuZUvar = nuZUvar, nvZVvar = nvZVvar, uHvar = uHvar,
-      vHvar = vHvar, Yvar = Yvar, Xvar = Xvar, S = S, N = N,
-      FiMat = FiMat, wHvar = wHvar)), gr = function(parm) -colSums(cgradgammanormlike(parm,
-      nXvar = nXvar, nuZUvar = nuZUvar, nvZVvar = nvZVvar,
-      uHvar = uHvar, vHvar = vHvar, Yvar = Yvar, Xvar = Xvar,
-      S = S, N = N, FiMat = FiMat, wHvar = wHvar)), hessian = 0,
-    control = list(trace = if (printInfo) 1 else 0, maxeval = itermax,
-      stepmax = stepmax, xtol = tol, grtol = gradtol)),
-    maxLikAlgo = maxRoutine(fn = cgammanormlike, grad = cgradgammanormlike,
-      hess = chessgammanormlike, start = startVal, finalHessian = if (hessianType ==
-        2) "bhhh" else TRUE, control = list(printLevel = if (printInfo) 2 else 0,
-        iterlim = itermax, reltol = tol, tol = tol, qac = qac),
-      nXvar = nXvar, nuZUvar = nuZUvar, nvZVvar = nvZVvar,
-      uHvar = uHvar, vHvar = vHvar, Yvar = Yvar, Xvar = Xvar,
-      S = S, N = N, FiMat = FiMat, wHvar = wHvar), sr1 = trustOptim::trust.optim(x = startVal,
-      fn = function(parm) -sum(cgammanormlike(parm, nXvar = nXvar,
-        nuZUvar = nuZUvar, nvZVvar = nvZVvar, uHvar = uHvar,
-        vHvar = vHvar, Yvar = Yvar, Xvar = Xvar, S = S,
-        N = N, FiMat = FiMat, wHvar = wHvar)), gr = function(parm) -colSums(cgradgammanormlike(parm,
-        nXvar = nXvar, nuZUvar = nuZUvar, nvZVvar = nvZVvar,
-        uHvar = uHvar, vHvar = vHvar, Yvar = Yvar, Xvar = Xvar,
-        S = S, N = N, FiMat = FiMat, wHvar = wHvar)),
-      method = "SR1", control = list(maxit = itermax, cgtol = gradtol,
-        stop.trust.radius = tol, prec = tol, report.level = if (printInfo) 2 else 0,
-        report.precision = 1L)), sparse = trustOptim::trust.optim(x = startVal,
-      fn = function(parm) -sum(cgammanormlike(parm, nXvar = nXvar,
-        nuZUvar = nuZUvar, nvZVvar = nvZVvar, uHvar = uHvar,
-        vHvar = vHvar, Yvar = Yvar, Xvar = Xvar, S = S,
-        N = N, FiMat = FiMat, wHvar = wHvar)), gr = function(parm) -colSums(cgradgammanormlike(parm,
-        nXvar = nXvar, nuZUvar = nuZUvar, nvZVvar = nvZVvar,
-        uHvar = uHvar, vHvar = vHvar, Yvar = Yvar, Xvar = Xvar,
-        S = S, N = N, FiMat = FiMat, wHvar = wHvar)),
-      hs = function(parm) as(-chessgammanormlike(parm,
-        nXvar = nXvar, nuZUvar = nuZUvar, nvZVvar = nvZVvar,
-        uHvar = uHvar, vHvar = vHvar, Yvar = Yvar, Xvar = Xvar,
-        S = S, N = N, FiMat = FiMat, wHvar = wHvar),
-        "dgCMatrix"), method = "Sparse", control = list(maxit = itermax,
-        cgtol = gradtol, stop.trust.radius = tol, prec = tol,
-        report.level = if (printInfo) 2 else 0, report.precision = 1L,
-        preconditioner = 1L)), mla = marqLevAlg::mla(b = startVal,
-      fn = function(parm) -sum(cgammanormlike(parm, nXvar = nXvar,
-        nuZUvar = nuZUvar, nvZVvar = nvZVvar, uHvar = uHvar,
-        vHvar = vHvar, Yvar = Yvar, Xvar = Xvar, S = S,
-        N = N, FiMat = FiMat, wHvar = wHvar)), gr = function(parm) -colSums(cgradgammanormlike(parm,
-        nXvar = nXvar, nuZUvar = nuZUvar, nvZVvar = nvZVvar,
-        uHvar = uHvar, vHvar = vHvar, Yvar = Yvar, Xvar = Xvar,
-        S = S, N = N, FiMat = FiMat, wHvar = wHvar)),
-      hess = function(parm) -chessgammanormlike(parm, nXvar = nXvar,
-        nuZUvar = nuZUvar, nvZVvar = nvZVvar, uHvar = uHvar,
-        vHvar = vHvar, Yvar = Yvar, Xvar = Xvar, S = S,
-        N = N, FiMat = FiMat, wHvar = wHvar), print.info = printInfo,
-      maxiter = itermax, epsa = gradtol, epsb = gradtol),
-    nlminb = nlminb(start = startVal, objective = function(parm) -sum(cgammanormlike(parm,
-      nXvar = nXvar, nuZUvar = nuZUvar, nvZVvar = nvZVvar,
-      uHvar = uHvar, vHvar = vHvar, Yvar = Yvar, Xvar = Xvar,
-      S = S, N = N, FiMat = FiMat, wHvar = wHvar)), gradient = function(parm) -colSums(cgradgammanormlike(parm,
-      nXvar = nXvar, nuZUvar = nuZUvar, nvZVvar = nvZVvar,
-      uHvar = uHvar, vHvar = vHvar, Yvar = Yvar, Xvar = Xvar,
-      S = S, N = N, FiMat = FiMat, wHvar = wHvar)), hessian = function(parm) -chessgammanormlike(parm,
-      nXvar = nXvar, nuZUvar = nuZUvar, nvZVvar = nvZVvar,
-      uHvar = uHvar, vHvar = vHvar, Yvar = Yvar, Xvar = Xvar,
-      S = S, N = N, FiMat = FiMat, wHvar = wHvar), control = list(iter.max = itermax,
-      trace = if (printInfo) 1 else 0, eval.max = itermax,
-      rel.tol = tol, x.tol = tol)))
-  if (method %in% c("ucminf", "nlminb")) {
-    mleObj$gradient <- colSums(cgradgammanormlike(mleObj$par,
-      nXvar = nXvar, nuZUvar = nuZUvar, nvZVvar = nvZVvar,
-      uHvar = uHvar, vHvar = vHvar, Yvar = Yvar, Xvar = Xvar,
-      S = S, N = N, FiMat = FiMat, wHvar = wHvar))
-  }
-  mlParam <- if (method %in% c("ucminf", "nlminb")) {
-    mleObj$par
+  root <- sqrt(z * z + 4 * (P - 1))
+  # for z >= 0 the difference -z + root cancels;
+  # the conjugate form does not
+  hi <- if (P == 1) {
+    rep(0, length(z))
   } else {
-    if (method == "maxLikAlgo") {
-      mleObj$estimate
-    } else {
-      if (method %in% c("sr1", "sparse")) {
-        mleObj$solution
-      } else {
-        if (method == "mla") {
-          mleObj$b
-        }
-      }
-    }
+    2 * sigma_v * (P - 1) / (root + z)
   }
-  if (hessianType != 2) {
-    if (method %in% c("ucminf", "nlminb"))
-      mleObj$hessian <- chessgammanormlike(parm = mleObj$par,
-        nXvar = nXvar, nuZUvar = nuZUvar, nvZVvar = nvZVvar,
-        uHvar = uHvar, vHvar = vHvar, Yvar = Yvar, Xvar = Xvar,
-        S = S, N = N, FiMat = FiMat, wHvar = wHvar)
-    if (method == "sr1")
-      mleObj$hessian <- chessgammanormlike(parm = mleObj$solution,
-        nXvar = nXvar, nuZUvar = nuZUvar, nvZVvar = nvZVvar,
-        uHvar = uHvar, vHvar = vHvar, Yvar = Yvar, Xvar = Xvar,
-        S = S, N = N, FiMat = FiMat, wHvar = wHvar)
-  }
-  mleObj$logL_OBS <- cgammanormlike(parm = mlParam, nXvar = nXvar,
-    nuZUvar = nuZUvar, nvZVvar = nvZVvar, uHvar = uHvar,
-    vHvar = vHvar, Yvar = Yvar, Xvar = Xvar, S = S, N = N,
-    FiMat = FiMat, wHvar = wHvar)
-  mleObj$gradL_OBS <- cgradgammanormlike(parm = mlParam, nXvar = nXvar,
-    nuZUvar = nuZUvar, nvZVvar = nvZVvar, uHvar = uHvar,
-    vHvar = vHvar, Yvar = Yvar, Xvar = Xvar, S = S, N = N,
-    FiMat = FiMat, wHvar = wHvar)
-  return(list(startVal = startVal, startLoglik = startLoglik,
-    mleObj = mleObj, mlParam = mlParam))
+  ifelse(z >= 0, hi, 0.5 * sigma_v * (root - z))
 }
 
 # Conditional efficiencies estimation ----------
-#' efficiencies for gamma-normal distribution
-#' @param object object of class sfacross
-#' @param level level for confidence interval
-#' @noRd
-cgammanormeff <- function(object, level) {
-  beta <- object$mlParam[1:(object$nXvar)]
-  delta <- object$mlParam[(object$nXvar + 1):(object$nXvar +
-    object$nuZUvar)]
-  phi <- object$mlParam[(object$nXvar + object$nuZUvar + 1):(object$nXvar +
-    object$nuZUvar + object$nvZVvar)]
-  P <- object$mlParam[object$nXvar + object$nuZUvar + object$nvZVvar +
-    1]
-  Xvar <- model.matrix(object$formula, data = object$dataTable,
-    rhs = 1)
-  uHvar <- model.matrix(object$formula, data = object$dataTable,
-    rhs = 2)
-  vHvar <- model.matrix(object$formula, data = object$dataTable,
-    rhs = 3)
-  Wu <- as.numeric(crossprod(matrix(delta), t(uHvar)))
-  Wv <- as.numeric(crossprod(matrix(phi), t(vHvar)))
-  epsilon <- model.response(model.frame(object$formula, data = object$dataTable)) -
-    as.numeric(crossprod(matrix(beta), t(Xvar)))
-  mui <- -object$S * epsilon - exp(Wv)/sqrt(exp(Wu))
-  Hi1 <- numeric(object$Nobs)
-  Hi2 <- numeric(object$Nobs)
-  for (i in seq_len(object$Nobs)) {
-    Hi1[i] <- mean((mui[i] + sqrt(exp(Wv[i])) * qnorm(object$FiMat[i,
-      ] + (1 - object$FiMat[i, ]) * pnorm(-mui[i]/sqrt(exp(Wv[i])))))^(P))
-    Hi2[i] <- mean((mui[i] + sqrt(exp(Wv[i])) * qnorm(object$FiMat[i,
-      ] + (1 - object$FiMat[i, ]) * pnorm(-mui[i]/sqrt(exp(Wv[i])))))^(P -
-      1))
+# efficiencies for gamma-normal distribution (PCF)
+cgammanormeffPCF <- function(object, level) {
+  s <- .sfacross_eff_setup(object)
+  log_P <- object$mlParam[
+    object$nXvar + object$nuZUvar + object$nvZVvar + 1L
+  ]
+  P <- exp(log_P)
+  # the same argument the likelihood calls mui
+  z <- object$S * s$epsilon / s$sigma_v + s$sigma_v / s$sigma_u
+  A_at <- function(x, log_p = log_P) {
+    pcf_logU_likelihood_hybrid_cpp(
+      log_p = log_p,
+      x = x,
+      deriv_level = 0L
+    )$A
   }
-  u <- Hi1/Hi2
-  if (object$logDepVar == TRUE) {
-    teJLMS <- exp(-u)
-    mui_Gi <- -object$S * epsilon - exp(Wv)/sqrt(exp(Wu)) -
-      exp(Wv)
-    mui_Ki <- -object$S * epsilon - exp(Wv)/sqrt(exp(Wu)) +
-      exp(Wv)
-    Gi <- numeric(object$Nobs)
-    Ki <- numeric(object$Nobs)
-    for (i in seq_len(object$Nobs)) {
-      Gi[i] <- mean((mui_Gi[i] + sqrt(exp(Wv[i])) * qnorm(object$FiMat[i,
-        ] + (1 - object$FiMat[i, ]) * pnorm(-mui_Gi[i]/sqrt(exp(Wv[i])))))^(P -
-        1))
-      Ki[i] <- mean((mui_Ki[i] + sqrt(exp(Wv[i])) * qnorm(object$FiMat[i,
-        ] + (1 - object$FiMat[i, ]) * pnorm(-mui_Ki[i]/sqrt(exp(Wv[i])))))^(P -
-        1))
-    }
-    teBC <- exp(exp(Wv)/exp(Wu/2) + object$S * epsilon +
-      exp(Wv)/2) * pnorm(-exp(Wv/2 - Wu/2) - object$S *
-      epsilon/exp(Wv/2) - exp(Wv/2)) * Gi/(pnorm(-exp(Wv/2 -
-      Wu/2) - object$S * epsilon/exp(Wv/2)) * Hi2)
-    teBC_reciprocal <- exp(-exp(Wv)/exp(Wu/2) - object$S *
-      epsilon + exp(Wv)/2) * pnorm(-exp(Wv/2 - Wu/2) -
-      object$S * epsilon/exp(Wv/2) + exp(Wv/2)) * Ki/(pnorm(-exp(Wv/2 -
-      Wu/2) - object$S * epsilon/exp(Wv/2)) * Hi2)
-    res <- data.frame(u = u, teJLMS = teJLMS, teBC = teBC,
-      teBC_reciprocal = teBC_reciprocal)
+  A_P <- A_at(z)
+  # exp(A) = Int t^(P-1) e^(-z t - t^2/2) dt / Gamma(P), so the order P + 1
+  # numerator brings a Gamma(P+1)/Gamma(P) = P with it
+  u <- exp(log(s$sigma_v) + log_P + A_at(z, log1p(P)) - A_P)
+  m <- .gamma_cond_mode(P, z, s$sigma_v)
+  if (isTRUE(object$logDepVar)) {
+    data.frame(
+      u = u,
+      m = m,
+      teJLMS = exp(-u),
+      teBC = exp(A_at(z + s$sigma_v) - A_P),
+      teBC_reciprocal = exp(A_at(z - s$sigma_v) - A_P),
+      teMO = exp(-m)
+    )
   } else {
-    res <- data.frame(u = u)
+    predY <- .check_predY(s$predY)
+    data.frame(
+      u = u,
+      m = m,
+      teU = .te_levels(predY, u, object$S),
+      teMO = .te_levels(predY, m, object$S)
+    )
   }
-  return(res)
+}
+
+# efficiencies for gamma-normal distribution (Generalized Gauss-Laguerre)
+cgammanormeffGL <- function(object, level) {
+  s <- .sfacross_eff_setup(object)
+  P <- exp(object$mlParam[
+    object$nXvar + object$nuZUvar + object$nvZVvar + 1L
+  ])
+  nGL <- .sfa_fitted_gl_order(object)
+  # gauss_laguerre() has return_log = FALSE, so quad$logw does not exist
+  # and as.numeric(NULL) is numeric(0).
+  # gauss_laguerre_rule with return_log = TRUE gives the same nodes (they are
+  # the eigenvalues, which do not depend on the normalisation) and log weights
+  # that cannot overflow -- w itself becomes Inf once lgamma(P) passes 709,
+  # near P = 171.
+  # normalized = TRUE is free here: a posterior is scale-free.
+  gl <- .gl_prob_rule(nGL, P)
+  node_x <- gl$x
+  log_w <- gl$log_prob
+  su_sv <- object$S * s$sigma_u / s$sigma_v
+  eps_sv <- s$epsilon / s$sigma_v
+  core <- .sfa_quad_core(node_x, log_w, su_sv, eps_sv)
+  u <- s$sigma_u * core$pmean(node_x)
+  u[core$bad_row] <- NA_real_
+  z <- object$S * s$epsilon / s$sigma_v + s$sigma_v / s$sigma_u
+  m <- .gamma_cond_mode(P, z, s$sigma_v)
+  if (isTRUE(object$logDepVar)) {
+    teBC <- core$pmean_mat(exp(-outer(s$sigma_u, node_x)))
+    teBC_reciprocal <- core$pmean_mat_log(outer(s$sigma_u, node_x))
+    teBC[core$bad_row] <- NA_real_
+    teBC_reciprocal[core$bad_row] <- NA_real_
+    data.frame(
+      u = u,
+      m = m,
+      teJLMS = exp(-u),
+      teBC = teBC,
+      teBC_reciprocal = teBC_reciprocal,
+      teMO = exp(-m),
+      check.names = FALSE
+    )
+  } else {
+    predY <- .check_predY(s$predY)
+    data.frame(
+      u = u,
+      m = m,
+      teU = .te_levels(predY, u, object$S),
+      teMO = .te_levels(predY, m, object$S),
+      check.names = FALSE
+    )
+  }
+}
+
+# efficiencies for gamma-normal distribution (exp-sinh quadrature)
+cgammanormeffDE <- function(object, level) {
+  s <- .sfacross_eff_setup(object)
+  log_P <- object$mlParam[
+    object$nXvar + object$nuZUvar + object$nvZVvar + 1L
+  ]
+  P <- exp(log_P)
+  rule <- .sfa_fitted_de_rule(object)
+  node_t <- rule$x
+  log_x <- rule$log_x
+  su_sv <- object$S * s$sigma_u / s$sigma_v
+  eps_sv <- s$epsilon / s$sigma_v
+  # the same core and the same node weight as cgammanormlikeDE, so u and logL
+  # are built from one posterior rather than two assembled separately
+  core <- .sfa_quad_core(
+    node_t,
+    rule$log_base_weight + P * log_x - node_t,
+    su_sv,
+    eps_sv
+  )
+  # E[u | eps] = sigma_u * E[t | eps]: the GL/DE substitution is u = sigma_u t
+  u <- s$sigma_u * core$pmean(node_t)
+  u[core$bad_row] <- NA_real_
+  # the PCF route substitutes u = sigma_v t instead, which is why its z and
+  # its sigma_v factor look different -- both are internally consistent
+  z <- object$S * s$epsilon / s$sigma_v + s$sigma_v / s$sigma_u
+  m <- .gamma_cond_mode(P, z, s$sigma_v)
+  if (isTRUE(object$logDepVar)) {
+    # exp(+sigma_u t) overflows well before the exponent reaches 710, so it
+    # goes through its own row maximum rather than being formed and averaged
+    teBC <- core$pmean_mat(exp(-outer(s$sigma_u, node_t)))
+    teBC_reciprocal <- core$pmean_mat_log(outer(s$sigma_u, node_t))
+    teBC[core$bad_row] <- NA_real_
+    teBC_reciprocal[core$bad_row] <- NA_real_
+    data.frame(
+      u = u,
+      m = m,
+      teJLMS = exp(-u),
+      teBC = teBC,
+      teBC_reciprocal = teBC_reciprocal,
+      teMO = exp(-m),
+      check.names = FALSE
+    )
+  } else {
+    predY <- .check_predY(s$predY)
+    data.frame(
+      u = u,
+      m = m,
+      teU = .te_levels(predY, u, object$S),
+      teMO = .te_levels(predY, m, object$S),
+      check.names = FALSE
+    )
+  }
+}
+
+# efficiencies for gamma-normal distribution (simulated likelihood)
+cgammanormeffSL <- function(object, level) {
+  s <- .sfacross_eff_setup(object)
+  ctl <- .sfa_fitted_sl_control(object)
+  if (is.null(ctl) || is.null(ctl$nSim) || is.null(ctl$simType)) {
+    stop(
+      "Simulation information is missing from the fitted object.",
+      call. = FALSE
+    )
+  }
+  lsb <- ctl$logP_bounds
+  if (is.null(lsb)) {
+    lsb <- c(-20, 20)
+  }
+  ans <- .sfa_sl_stream_call(
+    "cgammanormlikeSL_stream_cpp",
+    ctl,
+    parm = object$mlParam,
+    Xvar = s$mm$Xvar,
+    uHvar = s$mm$uHvar,
+    vHvar = s$mm$vHvar,
+    Yvar = s$mm$Yvar,
+    S = object$S,
+    wHvar = rep(1, length(s$mm$Yvar)),
+    nXvar = object$nXvar,
+    nuZUvar = object$nuZUvar,
+    nvZVvar = object$nvZVvar,
+    logShape_min = lsb[1L],
+    logShape_max = lsb[2L],
+    return_efficiency = TRUE
+  )
+  u <- ans$u
+  m <- ans$m
+  if (isTRUE(object$logDepVar)) {
+    data.frame(
+      u = u,
+      m = m,
+      teJLMS = exp(-u),
+      teBC = ans$teBC,
+      teBC_reciprocal = ans$teBC_reciprocal,
+      teMO = exp(-m)
+    )
+  } else {
+    predY <- .check_predY(s$predY)
+    data.frame(
+      u = u,
+      m = m,
+      teU = .te_levels(predY, u, object$S),
+      teMO = .te_levels(predY, m, object$S)
+    )
+  }
+}
+
+# efficiencies for gamma-normal distribution (wrapper)
+cgammanormeff <- function(object, level) {
+  rule <- object$intRuleUsed
+  if (is.null(rule) || length(rule) != 1L || is.na(rule)) {
+    stop(
+      "The fitted object does not record which integration rule was used.",
+      call. = FALSE
+    )
+  }
+  rule <- tolower(rule)
+  if (rule == "pcf") {
+    return(cgammanormeffPCF(object, level))
+  }
+  if (rule == "gl") {
+    return(cgammanormeffGL(object, level))
+  }
+  if (rule == "de") {
+    return(cgammanormeffDE(object, level))
+  }
+  if (rule == "sl") {
+    return(cgammanormeffSL(object, level))
+  }
+  stop(
+    sprintf("Unknown gamma integration rule '%s'.", object$intRuleUsed),
+    call. = FALSE
+  )
 }
 
 # Marginal effects on inefficiencies ----------
-#' marginal impact on efficiencies for gamma-normal distribution
-#' @param object object of class sfacross
-#' @noRd
+# marginal impact on efficiencies for gamma-normal distribution
 cmarggammanorm_Eu <- function(object) {
-  delta <- object$mlParam[(object$nXvar + 1):(object$nXvar +
-    object$nuZUvar)]
-  P <- object$mlParam[object$nXvar + object$nuZUvar + object$nvZVvar +
-    1]
-  uHvar <- model.matrix(object$formula, data = object$dataTable,
-    rhs = 2)
-  Wu <- as.numeric(crossprod(matrix(delta), t(uHvar)))
-  margEff <- kronecker(matrix(delta[2:object$nuZUvar], nrow = 1),
-    matrix(P/2 * exp(Wu/2), ncol = 1))
-  colnames(margEff) <- paste0("Eu_", colnames(uHvar)[-1])
-  return(data.frame(margEff))
+  st <- .marg_u_setup(object)
+  P <- exp(object$mlParam[
+    object$nXvar + object$nuZUvar + object$nvZVvar + 1L
+  ])
+  .marg_df(
+    .marg_block(
+      st$delta[-1],
+      0.5 * P * exp(0.5 * st$Wu),
+      colnames(st$uHvar)[-1]
+    ),
+    "Eu_"
+  )
+}
+
+cmarggammanorm_Eexpu <- function(object) {
+  st <- .marg_u_setup(object)
+  P <- exp(object$mlParam[
+    object$nXvar + object$nuZUvar + object$nvZVvar + 1L
+  ])
+  sigma_u <- exp(0.5 * st$Wu)
+  .marg_df(
+    .marg_block(
+      st$delta[-1],
+      -0.5 * P * sigma_u / (1 + sigma_u)^(1 + P),
+      colnames(st$uHvar)[-1]
+    ),
+    "Eexpu_"
+  )
 }
 
 cmarggammanorm_Vu <- function(object) {
-  delta <- object$mlParam[(object$nXvar + 1):(object$nXvar +
-    object$nuZUvar)]
-  P <- object$mlParam[object$nXvar + object$nuZUvar + object$nvZVvar +
-    1]
-  uHvar <- model.matrix(object$formula, data = object$dataTable,
-    rhs = 2)
-  Wu <- as.numeric(crossprod(matrix(delta), t(uHvar)))
-  margEff <- kronecker(matrix(delta[2:object$nuZUvar], nrow = 1),
-    matrix(P * exp(Wu), ncol = 1))
-  colnames(margEff) <- paste0("Vu_", colnames(uHvar)[-1])
-  return(data.frame(margEff))
+  st <- .marg_u_setup(object)
+  P <- exp(object$mlParam[
+    object$nXvar + object$nuZUvar + object$nvZVvar + 1L
+  ])
+  .marg_df(
+    .marg_block(st$delta[-1], P * exp(st$Wu), colnames(st$uHvar)[-1]),
+    "Vu_"
+  )
+}
+
+# Marginal effects on conditional inefficiencies ----------
+# marginal impact on conditional inefficiencies for gamma-normal distribution
+cmarggammanorm_Eu_cond <- function(object) {
+  st <- .marg_ad_state(object)
+  model <- .ucond_partial_model(object, "sfacrossGamma")
+  extra <- .rule_extra(object, "gamma")
+  Wu_part <- .drop_intercept(
+    .marg_ad_grad(object, model, st, 2L, st$uHvar, extra = extra)
+  )
+  Wv_part <- .drop_intercept(
+    .marg_ad_grad(object, model, st, 3L, st$vHvar, extra = extra)
+  )
+  .marg_df(.sum_by_variable(list(Wu_part, Wv_part)), "cEu_")
+}
+
+# Partial effects on conditional inefficiencies ----------
+# partial effects of frontier variables on conditional inefficiencies for
+# gamma-normal distribution
+cpartgammanorm_Eu_cond <- function(object) {
+  st <- .marg_ad_state(object)
+  g <- .marg_ad_grad(
+    object,
+    .ucond_partial_model(object, "sfacrossGamma"),
+    st,
+    1L,
+    st$Xvar,
+    extra = .rule_extra(object, "gamma")
+  )
+  .marg_df(.drop_frontier_intercept(g, object), "Pu_")
 }
