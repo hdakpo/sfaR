@@ -1,100 +1,110 @@
 ################################################################################
-#                                                                              #
-# sfaR package doc                                                             #
-#                                                                              #
+#
+# sfaR package doc
+#
 ################################################################################
 
-#------------------------------------------------------------------------------#
-# sfaR package overview                                                        #
-# Models: + Cross sectional & Pooled data                                      #
-#           -Stochastic Frontier Analysis                                      #
-#           -Latent Class Stochastic Frontier Analysis                         #
-#           -Sample selection correction for Stochastic Frontier Model         #
-# Data: Cross sectional data & Pooled data                                     #
-#------------------------------------------------------------------------------#
+#-------------------------------------------------------------------------------
+# sfaR package overview
+# Models:   -Cross sectional & Pooled data Stochastic Frontier Analysis
+#           -Finite Mixtures of Stochastic Frontiers
+#           -Sample selection correction for Stochastic Frontier Model
+# Data: Cross sectional data & Pooled data
+#-------------------------------------------------------------------------------
 
-#' sfaR: A package for estimating stochastic frontier models
+#' Stochastic frontier analysis routines
 #'
-#' The \pkg{sfaR} package provides a set of tools (maximum likelihood - ML and
-#' maximum simulated likelihood - MSL) for various specifications of stochastic
-#' frontier analysis (SFA).
-#'
-#' Three categories of functions are available: \code{\link{sfacross}}, 
-#' \code{\link{sfalcmcross}}, \code{\link{sfaselectioncross}},
-#' which estimate different types of frontiers and offer eleven alternative 
-#' optimization algorithms (i.e., "bfgs", "bhhh", "nr", "nm", "cg", "sann", 
-#' "ucminf", "mla", "sr1", "sparse", "nlminb").
+#' Estimate stochastic frontiers for cross-sectional data and pooled
+#' observations, with nineteen inefficiency distributions.
+#' The package includes ordinary frontiers, finite mixtures, sample-selection
+#' and switching models, endogenous frontiers and known-group metafrontiers.
 #'
 #' @name sfaR-package
+#' @encoding UTF-8
+#' @aliases sfaR
 #'
-#' @aliases sfaR-package sfaR
+#' @section Single-frontier models:
+#' \code{\link{sfacross}} supports nineteen inefficiency distributions,
+#' heterogeneous location and scale equations where applicable, and
+#' truncated-normal scaling.
+#' Likelihood evaluation uses analytic formulas, quadrature or simulation
+#' according to the family.
+#' Its help page describes integration defaults, available optimizers and
+#' numerical checks.
 #'
-#' _SFAR
-#' 
-#' @section sfacross: \code{\link{sfacross}} estimates the basic stochastic 
-#' frontier analysis (SFA) for cross-sectional or pooled data and allows for 
-#' ten different distributions for the one-sided error term. These distributions 
-#' include the exponential, the gamma, the generalized exponential,
-#' the half normal, the lognormal, the truncated normal, the truncated skewed 
-#' Laplace, the Rayleigh, the uniform, and the Weibull distributions. 
-#' In the case of the gamma, lognormal, and Weibull distributions, maximum 
-#' simulated likelihood (MSL) is used with the possibility of four specific 
-#' distributions to construct the draws: halton, generalized halton, sobol and 
-#' uniform. Heteroscedasticity in both error terms can be implemented, in 
-#' addition to heterogeneity in the truncated mean parameter in the case of the 
-#' truncated normal and lognormal distributions. In addition, in the case of the
-#'  truncated normal distribution, the scaling property can be estimated.
-#'  
-#' @section sfalcmcross: \code{\link{sfalcmcross}} estimates latent class 
-#' stochastic frontier models (LCM) for cross-sectional or pooled data. 
-#' It accounts for technological heterogeneity by splitting the observations 
-#' into a maximum number of five classes. The classification operates based on 
-#' a logit functional form that can be specified using some covariates (namely, 
-#' the separating variables allowing the separation of observations in several 
-#' classes). Only the half normal distribution is available for the one-sided 
-#' error term. Heteroscedasticity in both error terms is possible. The choice of 
-#' the number of classes can be guided by several information criteria (i.e., 
-#' AIC, BIC, or HQIC).
-#'  
-#' @section sfaselectioncross: \code{\link{sfaselectioncross}} estimates the 
-#' frontier for cross-sectional or pooled data in the presence of sample 
-#' selection. The model solves the selection bias due to the correlation 
-#' between the two-sided error terms in both the selection and the frontier 
-#' equations. The likelihood can be estimated using five different
-#' possibilities: gauss-kronrod quadrature, adaptive integration over hypercubes 
-#' (hcubature and pcubature), gauss-hermite quadrature, and
-#'  maximum simulated likelihood. Only the half normal
-#' distribution is available for the one-sided error term. Heteroscedasticity
-#' in both error terms is possible.
-#' 
-#' @section Bugreport: Any bug or suggestion can be reported using the 
-#' \code{sfaR} tracker facilities at: 
-#' \url{https://github.com/hdakpo/sfaR/issues}
+#' @section Mixture models:
+#' \code{\link{sfalcmcross}} fits two to ten latent classes, each with its own
+#' frontier and inefficiency distribution.
+#' Membership probabilities use a multinomial logit.
+#' Structured ZISF, MISF, CNSF and GZISF models share selected coefficients or
+#' add an exact-zero inefficiency component.
+#' \code{\link{sfanlccross}} nests continuous and exact-zero inefficiency
+#' branches within one to ten technologies.
+#' All of these models inherit from `sfamixturecross` and share reporting and
+#' prediction methods.
+#' See \code{\link{sfamixturecross}} for the model restrictions and examples.
+#'
+#' @section Endogenous frontiers and metafrontiers:
+#' \code{\link{sfaendocross}} handles continuous endogenous regressors by joint
+#' maximum likelihood or two-step control-function estimation.
+#' \code{\link{sfametacross}} compares observed group technologies using the
+#' Battese, Huang or Amsler approach.
+#' Both interfaces allow all nineteen inefficiency distributions, subject to
+#' their model-specific assumptions.
+#'
+#' @section Sample-selection models:
+#' \code{\link{sfaselectioncross}} implements a two-stage selection frontier
+#' with any of nineteen inefficiency distributions and correlated normal noise.
+#' `modelType` selects one observed frontier (`"greene10"`) or two observed
+#' regimes (`"lai15"`);
+#' both use a shared first-stage probit and two-step covariance propagation.
+#' Integration controls are assembled internally from the public node and
+#' simulation settings.
+#'
+#' @section Post-estimation and comparison:
+#' Use \code{\link{summary}} for estimates and diagnostics,
+#' \code{\link{efficiencies}} for conditional inefficiency predictions, and
+#' \code{\link{marginal}} or \code{\link{partialEffects}} for covariate effects.
+#' \code{\link{bootstrapSFA}} collects sampling uncertainty for coefficients and
+#' selected fitted quantities.
+#' For ordinary single frontiers, \code{\link{resettestSFA}} checks added
+#' frontier powers, \code{\link{lrtestSFA}} compares nested specifications,
+#' and \code{\link{vuongtestSFA}} compares distinguishable likelihoods.
+#' \code{\link{influence.sfacross}} provides exact deletion influence and
+#' pseudo-Cook distances.
+#' \code{\link{sfacrossMany}} fits several inefficiency distributions on a
+#' common sample for comparison with \code{\link{ic}}.
+#'
+#' All models treat pooled observations as independent.
+#' The presence of repeated observations in some example datasets does not imply
+#' a panel-effects specification.
+#'
+#' @seealso \code{\link{sfacross}}, \code{\link{sfalcmcross}},
+#' \code{\link{sfaselectioncross}}
+#' @section Bug reports and suggestions:
+#' Report bugs or suggestions at \url{https://github.com/hdakpo/sfaR/issues}
 #'
 #' @author K Hervé Dakpo, Yann Desjeux, Arne Henningsen and Laure Latruffe
 #'
-# @importFrom base standardGeneric
-#' @importFrom stats coefficients dnorm lm model.frame
-#' @importFrom stats model.matrix model.response nlminb
+#' @importFrom stats coefficients dnorm lm.wfit model.frame
+#' @importFrom stats model.matrix model.response
 #' @importFrom stats pnorm qnorm delete.response fitted
 #' @importFrom stats logLik residuals terms vcov formula
 #' @importFrom stats integrate runif model.weights nobs
-#' @importFrom stats na.pass printCoefmat pt qt na.omit
-#' @importFrom stats pchisq qchisq uniroot complete.cases
+#' @importFrom stats na.pass printCoefmat pt qt na.omit median
+#' @importFrom stats pchisq qchisq uniroot complete.cases optim rnorm setNames
+#' @importFrom stats weighted.mean var lm nlminb plogis dcauchy pcauchy
+#' @importFrom stats cooks.distance influence simulate confint
+#' @importFrom utils head tail modifyList capture.output
 #' @importFrom methods as new
 #' @importFrom Formula as.Formula Formula
-#' @importFrom randtoolbox get.primes sobol
-#' @importFrom qrng ghalton
-#' @import maxLik
+#' @importFrom maxLik maxLik maxBFGS maxNR maxNM
 #' @importFrom ucminf ucminf
-#' @importFrom trustOptim trust.optim
-#' @importFrom marqLevAlg mla
-#' @importFrom nleqslv nleqslv
-#' @importFrom fastGHQuad gaussHermiteData
-#' @importFrom cubature hcubature pcubature
 #' @importFrom sandwich bread estfun
-# @importFrom calculus jacobian
 #' @importFrom plm pdata.frame index
 #' @importFrom texreg extract createTexreg
 #' @importFrom mnorm pmnorm
+#' @importFrom Rcpp evalCpp
+#' @useDynLib sfaR, .registration = TRUE
+#' @useDynLib sfaTMB, .registration = TRUE
 NULL
