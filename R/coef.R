@@ -1,88 +1,96 @@
 ################################################################################
-#                                                                              #
-# R functions for the sfaR package                                             #
-#                                                                              #
+#
+# R functions for the sfaR package
+#
 ################################################################################
 
-#------------------------------------------------------------------------------#
-# Coefficients extraction                                                      #
-# Models: + Cross sectional & Pooled data                                      #
-#           -Stochastic Frontier Analysis                                      #
-#           -Latent Class Stochastic Frontier Analysis                         #
-#           -Sample selection correction for Stochastic Frontier Model         #
-# Data: Cross sectional data & Pooled data                                     #
-#------------------------------------------------------------------------------#
+#-------------------------------------------------------------------------------
+# Coefficients extraction
+# Models:   -Cross sectional & Pooled data Stochastic Frontier Analysis
+#           -Finite Mixtures of Stochastic Frontiers
+#           -Sample selection correction for Stochastic Frontier Model
+#           -Endogeneity Correction Stochastic Frontier Analysis
+#           -Metafrontier Stochastic Frontier Analysis
+#           -Bootstrapped inference for Stochastic Frontier Analysis
+# Data: Cross sectional data & Pooled data
+#-------------------------------------------------------------------------------
 
 #' Extract coefficients of stochastic frontier models
-#' 
-#' @description
-#' From an object of class \code{'summary.sfacross'},
-#' \code{'summary.sfalcmcross'}, or \code{'summary.sfaselectioncross'},
-#' \code{\link{coef}} extracts the coefficients, 
-#' their standard errors, z-values, and (asymptotic) P-values.
-#'
-#' From on object of class \code{'sfacross'}, \code{'sfalcmcross'}, or 
-#' \code{'sfaselectioncross'}, it extracts only the estimated coefficients.
 #'
 #' @name coef
+#' @encoding UTF-8
 #'
-#' @param object A stochastic frontier model returned by \code{\link{sfacross}}, 
-#' \code{\link{sfalcmcross}}, or \code{\link{sfaselectioncross}}, or an object 
-#' of class \code{'summary.sfacross'}, \code{'summary.sfalcmcross'}, or\cr
-#' \code{'summary.sfaselectioncross'}.
-#' @param extraPar Logical (default = \code{FALSE}). If \code{TRUE}, additional
-#' parameters are returned:
+#' @param object A fitted frontier or its summary.
+#' @param block Coefficient block for an endogenous-frontier model: `"all"`,
+#'   `"frontier"`, `"scale"`, `"noise"`, `"location"`, `"shape"`,
+#'   `"correction"`, `"reduced"`, or `"covariance"`.
+#'   In the scaling model, the location block includes \eqn{\tau} and the scale
+#'   block includes \eqn{c_u}.
+#'   Shape entries are unconstrained log shapes;
+#'   exponentiate them to obtain the natural-scale shape parameters.
+#'   The `"covariance"` block contains the free log-Cholesky parameters used to
+#'   construct the reduced-form covariance matrix, rather than the matrix
+#'   entries themselves.
+#' @param extraPar Append nine scale combinations, default `FALSE`.
+#' @param stage Metafrontier coefficient stage: `"groups"` (default), `"meta"`,
+#'   or, for a fitted object, `"all"`.
+#'   A metafrontier summary supports `"groups"` and `"meta"` only.
+#'   The meta coefficients belong to Battese's deterministic envelope or
+#'   Huang's fitted gap frontier;
+#'   Amsler has no additional meta coefficient vector.
+#' @param group One fitted group label for `stage="groups"`.
+#'   `NULL` returns a named list for all groups.
+#'   Supply a group only when selecting the group stage.
+#' @param ... Additional arguments reserved for method extensions.
 #'
-#' \code{sigmaSq} = \code{sigmauSq} + \code{sigmavSq}
+#' @details
+#' Endogenous fits select structural or reduced-form blocks with `block`.
+#' Metafrontier fits return a named list for all groups, a vector for one group
+#' or meta stage, and a two-element list for `stage="all"`.
+#' Amsler estimates no additional meta coefficient vector.
+#' `coef(summary(fit))` returns inference tables rather than fitted vectors.
 #'
-#' \code{lambdaSq} = \code{sigmauSq}/\code{sigmavSq}
+#' LCM, ZISF, MISF, CNSF, GZISF and nested latent-class fits share the
+#' `sfamixturecross` base class.
+#' The shared methods use this base class;
+#' `sfalcmcross` methods forward to them for compatibility.
+#' A coefficient shared by several components appears only once in the fitted
+#' parameter vector.
+#' Fitted coefficients retain their estimation scale.
+#' Shape parameters are labeled `log_*`;
+#' exponentiated shapes are available in `summary()$shapeRes`.
+#' With `extraPar = TRUE`, let A be the arithmetic mean of the squared
+#' inefficiency scale and B the arithmetic mean of the noise variance over
+#' positive-weight likelihood rows.
+#' Added values are `sigmaSq=A+B`, `lambdaSq=A/B`, `sigmauSq=A`, `sigmavSq=B`,
+#' their square roots `sigma`, `lambda`, `sigmau`, `sigmav`, and
+#' `gamma=A/(A+B)`.
+#' These are scale diagnostics: A generally differs from the mean of
+#' `Var(U_i)`, and `gamma` generally is not an inefficiency-variance share.
+#' For lognormal inefficiency, A is the average variance of log inefficiency.
+#' Selection models average selected frontier rows;
+#' Mixture quantities have a class-number suffix.
+#' Added names that collide with coefficient names are prefixed `derived_` and
+#' made unique.
 #'
-#' \code{sigmauSq} = \eqn{\exp{(Wu)}} = \eqn{\exp{(\bm{\delta}' \mathbf{Z}_u)}}
-#'
-#' \code{sigmavSq} = \eqn{\exp{(Wv)}} = \eqn{\exp{(\bm{\phi}' \mathbf{Z}_v)}}
-#'
-#' \code{sigma} = \code{sigmaSq}^0.5
-#'
-#' \code{lambda} = \code{lambdaSq}^0.5
-#'
-#' \code{sigmau} = \code{sigmauSq}^0.5
-#'
-#' \code{sigmav} = \code{sigmavSq}^0.5
-#'
-#' \code{gamma} = \code{sigmauSq}/(\code{sigmauSq} + \code{sigmavSq})
-#' @param ... Currently ignored.
-#'
-#' @return For objects of class \code{'summary.sfacross'}, 
-#' \code{'summary.sfalcmcross'}, or \code{'summary.sfaselectioncross'}, 
-#' \code{\link{coef}} returns a matrix with four columns. Namely, the 
-#' estimated coefficients, their standard errors, z-values, 
-#' and (asymptotic) P-values.
-#'
-#' For objects of class \code{'sfacross'}, \code{'sfalcmcross'}, or 
-#' \code{'sfaselectioncross'}, \code{\link{coef}} returns a numeric vector of 
-#' the estimated coefficients. If \code{extraPar = TRUE}, additional parameters, 
-#' detailed in the section \sQuote{Arguments}, are also returned. In the case 
-#' of object of class \code{'sfalcmcross'}, each additional 
-#' parameter ends with \code{'#'} that represents the class number.
+#' @return A named numeric coefficient vector, or a coefficient table for a
+#' summary.
+#' Metafrontier group collections and `stage="all"` return named lists as
+#' described above.
+#' `extraPar` applies to fitted single-frontier, mixture and selection objects.
 #'
 # @author K Hervé Dakpo
-#'
-#' @seealso \code{\link{sfacross}}, for the stochastic frontier analysis model
-#' fitting function using cross-sectional or pooled data.
-#' 
-#' \code{\link{sfalcmcross}}, for the latent class stochastic frontier analysis
-#' model fitting function using cross-sectional or pooled data.
-#' 
-#' \code{\link{sfaselectioncross}} for sample selection in stochastic frontier 
-#' model fitting function using cross-sectional or pooled data.
+#' @seealso \code{\link{bootstrapSFA}}, \code{\link{sfabootstrap-methods}},
+#' \code{\link{summary}}, \code{\link{vcov}}
 #'
 #' @keywords methods coefficients
 #'
 #' @examples
-#' 
+#'
 #' \dontrun{
-#' ## Using data on fossil fuel fired steam electric power generation plants in the U.S.
-#' # Translog SFA (cost function) truncated normal with scaling property
+#' # Using data on fossil fuel fired steam electric power generation plants in
+#' # the U.S.
+#' ## Translog SFA (cost function) truncated normal with scaling property
 #' tl_u_ts <- sfacross(formula = log(tc/wf) ~ log(y) + I(1/2 * (log(y))^2) +
 #' log(wl/wf) + log(wk/wf) + I(1/2 * (log(wl/wf))^2) + I(1/2 * (log(wk/wf))^2) +
 #' I(log(wl/wf) * log(wk/wf)) + I(log(y) * log(wl/wf)) + I(log(y) * log(wk/wf)),
@@ -96,301 +104,179 @@
 #' @export
 # coefficients from sfacross ----------
 coef.sfacross <- function(object, extraPar = FALSE, ...) {
-  if (length(extraPar) != 1 || !is.logical(extraPar[1]))
-    stop("argument 'extraPar' must be a single logical value",
-      call. = FALSE)
-  cRes <- object$mlParam
-  if (extraPar) {
-    if (object$udist == "tnormal") {
-      if (object$scaling) {
-        beta <- object$mlParam[1:(object$nXvar)]
-        delta <- object$mlParam[(object$nXvar + 1):(object$nXvar +
-          (object$nuZUvar - 1))]
-        tau <- object$mlParam[object$nXvar + (object$nuZUvar -
-          1) + 1]
-        cu <- object$mlParam[object$nXvar + (object$nuZUvar -
-          1) + 2]
-        phi <- object$mlParam[(object$nXvar + (object$nuZUvar -
-          1) + 2 + 1):(object$nXvar + (object$nuZUvar -
-          1) + 2 + object$nvZVvar)]
-        uHvar <- model.matrix(object$formula, data = object$dataTable,
-          rhs = 3)
-        vHvar <- model.matrix(object$formula, data = object$dataTable,
-          rhs = 4)
-        Wu <- cu + 2 * as.numeric(crossprod(matrix(delta),
-          t(uHvar[, -1])))
-        Wv <- as.numeric(crossprod(matrix(phi), t(vHvar)))
-      } else {
-        delta <- object$mlParam[(object$nXvar + object$nmuZUvar +
-          1):(object$nXvar + object$nmuZUvar + object$nuZUvar)]
-        phi <- object$mlParam[(object$nXvar + object$nmuZUvar +
-          object$nuZUvar + 1):(object$nXvar + object$nmuZUvar +
-          object$nuZUvar + object$nvZVvar)]
-        uHvar <- model.matrix(object$formula, data = object$dataTable,
-          rhs = 3)
-        vHvar <- model.matrix(object$formula, data = object$dataTable,
-          rhs = 4)
-        Wu <- as.numeric(crossprod(matrix(delta), t(uHvar)))
-        Wv <- as.numeric(crossprod(matrix(phi), t(vHvar)))
-      }
-    } else {
-      if (object$udist == "lognormal") {
-        delta <- object$mlParam[(object$nXvar + object$nmuZUvar +
-          1):(object$nXvar + object$nmuZUvar + object$nuZUvar)]
-        phi <- object$mlParam[(object$nXvar + object$nmuZUvar +
-          object$nuZUvar + 1):(object$nXvar + object$nmuZUvar +
-          object$nuZUvar + object$nvZVvar)]
-        uHvar <- model.matrix(object$formula, data = object$dataTable,
-          rhs = 3)
-        vHvar <- model.matrix(object$formula, data = object$dataTable,
-          rhs = 4)
-        Wu <- as.numeric(crossprod(matrix(delta), t(uHvar)))
-        Wv <- as.numeric(crossprod(matrix(phi), t(vHvar)))
-      } else {
-        delta <- object$mlParam[(object$nXvar + 1):(object$nXvar +
-          object$nuZUvar)]
-        phi <- object$mlParam[(object$nXvar + object$nuZUvar +
-          1):(object$nXvar + object$nuZUvar + object$nvZVvar)]
-        uHvar <- model.matrix(object$formula, data = object$dataTable,
-          rhs = 2)
-        vHvar <- model.matrix(object$formula, data = object$dataTable,
-          rhs = 3)
-        Wu <- as.numeric(crossprod(matrix(delta), t(uHvar)))
-        Wv <- as.numeric(crossprod(matrix(phi), t(vHvar)))
-      }
-    }
-    if (object$udist == "lognormal" || (object$udist == "tnormal" &
-      object$scaling == FALSE)) {
-      if (object$nuZUvar > 1 || object$nvZVvar > 1 || object$nmuZUvar >
-        1)
-        cat("Variances averaged over observations     \n\n")
-    } else {
-      if (object$nuZUvar > 1 || object$nvZVvar > 1)
-        cat("Variances averaged over observations     \n\n")
-    }
-    cRes <- c(cRes, sigmaSq = mean(exp(Wu)) + mean(exp(Wv)),
-      lambdaSq = mean(exp(Wu))/mean(exp(Wv)), sigmauSq = mean(exp(Wu)),
-      sigmavSq = mean(exp(Wv)), sigma = sqrt(mean(exp(Wu)) +
-        mean(exp(Wv))), lambda = sqrt(mean(exp(Wu))/mean(exp(Wv))),
-      sigmau = sqrt(mean(exp(Wu))), sigmav = sqrt(mean(exp(Wv))),
-      gamma = mean(exp(Wu))/(mean(exp(Wu)) + mean(exp(Wv))))
+  .sfa_logical(extraPar, "extraPar")
+  if (!extraPar) {
+    return(.sfa_report_coef(object))
   }
-  return(cRes)
+  views <- .sfa_report_views(object)
+  p <- c(
+    .sfa_report_coef(object, views),
+    .sfa_report_extra(object, views)$value
+  )
+  p
 }
 
 # coefficients from summary.sfacross ----------
 #' @rdname coef
+#' @encoding UTF-8
 #' @aliases coef.summary.sfacross
 #' @export
-coef.summary.sfacross <- function(object, ...) {
-  object$mlRes
-}
+coef.summary.sfacross <- function(object, ...) object$mlRes
 
 # coefficients from sfalcmcross ----------
 #' @rdname coef
+#' @encoding UTF-8
 #' @aliases coef.sfalcmcross
 #' @export
 coef.sfalcmcross <- function(object, extraPar = FALSE, ...) {
-  if (length(extraPar) != 1 || !is.logical(extraPar[1]))
-    stop("argument 'extraPar' must be a single logical value",
-      call. = FALSE)
-  cRes <- object$mlParam
-  if (extraPar) {
-    uHvar <- model.matrix(object$formula, data = object$dataTable,
-      rhs = 2)
-    vHvar <- model.matrix(object$formula, data = object$dataTable,
-      rhs = 3)
-    delta1 <- object$mlParam[(object$nXvar + 1):(object$nXvar +
-      object$nuZUvar)]
-    phi1 <- object$mlParam[(object$nXvar + object$nuZUvar +
-      1):(object$nXvar + object$nuZUvar + object$nvZVvar)]
-    delta2 <- object$mlParam[(2 * object$nXvar + object$nuZUvar +
-      object$nvZVvar + 1):(2 * object$nXvar + 2 * object$nuZUvar +
-      object$nvZVvar)]
-    phi2 <- object$mlParam[(2 * object$nXvar + 2 * object$nuZUvar +
-      object$nvZVvar + 1):(2 * object$nXvar + 2 * object$nuZUvar +
-      2 * object$nvZVvar)]
-    Wu1 <- as.numeric(crossprod(matrix(delta1), t(uHvar)))
-    Wv1 <- as.numeric(crossprod(matrix(phi1), t(vHvar)))
-    Wu2 <- as.numeric(crossprod(matrix(delta2), t(uHvar)))
-    Wv2 <- as.numeric(crossprod(matrix(phi2), t(vHvar)))
-    if (object$nClasses == 3) {
-      delta3 <- object$mlParam[(3 * object$nXvar + 2 *
-        object$nuZUvar + 2 * object$nvZVvar + 1):(3 *
-        object$nXvar + 3 * object$nuZUvar + 2 * object$nvZVvar)]
-      phi3 <- object$mlParam[(3 * object$nXvar + 3 * object$nuZUvar +
-        2 * object$nvZVvar + 1):(3 * object$nXvar + 3 *
-        object$nuZUvar + 3 * object$nvZVvar)]
-      Wu3 <- as.numeric(crossprod(matrix(delta3), t(uHvar)))
-      Wv3 <- as.numeric(crossprod(matrix(phi3), t(vHvar)))
-    } else {
-      if (object$nClasses == 4) {
-        delta3 <- object$mlParam[(3 * object$nXvar +
-          2 * object$nuZUvar + 2 * object$nvZVvar + 1):(3 *
-          object$nXvar + 3 * object$nuZUvar + 2 * object$nvZVvar)]
-        phi3 <- object$mlParam[(3 * object$nXvar + 3 *
-          object$nuZUvar + 2 * object$nvZVvar + 1):(3 *
-          object$nXvar + 3 * object$nuZUvar + 3 * object$nvZVvar)]
-        delta4 <- object$mlParam[(4 * object$nXvar +
-          3 * object$nuZUvar + 3 * object$nvZVvar + 1):(4 *
-          object$nXvar + 4 * object$nuZUvar + 3 * object$nvZVvar)]
-        phi4 <- object$mlParam[(4 * object$nXvar + 4 *
-          object$nuZUvar + 3 * object$nvZVvar + 1):(4 *
-          object$nXvar + 4 * object$nuZUvar + 4 * object$nvZVvar)]
-        Wu3 <- as.numeric(crossprod(matrix(delta3), t(uHvar)))
-        Wv3 <- as.numeric(crossprod(matrix(phi3), t(vHvar)))
-        Wu4 <- as.numeric(crossprod(matrix(delta4), t(uHvar)))
-        Wv4 <- as.numeric(crossprod(matrix(phi4), t(vHvar)))
-      } else {
-        if (object$nClasses == 5) {
-          delta3 <- object$mlParam[(3 * object$nXvar +
-          2 * object$nuZUvar + 2 * object$nvZVvar +
-          1):(3 * object$nXvar + 3 * object$nuZUvar +
-          2 * object$nvZVvar)]
-          phi3 <- object$mlParam[(3 * object$nXvar +
-          3 * object$nuZUvar + 2 * object$nvZVvar +
-          1):(3 * object$nXvar + 3 * object$nuZUvar +
-          3 * object$nvZVvar)]
-          delta4 <- object$mlParam[(4 * object$nXvar +
-          3 * object$nuZUvar + 3 * object$nvZVvar +
-          1):(4 * object$nXvar + 4 * object$nuZUvar +
-          3 * object$nvZVvar)]
-          phi4 <- object$mlParam[(4 * object$nXvar +
-          4 * object$nuZUvar + 3 * object$nvZVvar +
-          1):(4 * object$nXvar + 4 * object$nuZUvar +
-          4 * object$nvZVvar)]
-          delta5 <- object$mlParam[(5 * object$nXvar +
-          4 * object$nuZUvar + 4 * object$nvZVvar +
-          1):(5 * object$nXvar + 5 * object$nuZUvar +
-          4 * object$nvZVvar)]
-          phi5 <- object$mlParam[(5 * object$nXvar +
-          5 * object$nuZUvar + 4 * object$nvZVvar +
-          1):(5 * object$nXvar + 5 * object$nuZUvar +
-          5 * object$nvZVvar)]
-          Wu3 <- as.numeric(crossprod(matrix(delta3),
-          t(uHvar)))
-          Wv3 <- as.numeric(crossprod(matrix(phi3), t(vHvar)))
-          Wu4 <- as.numeric(crossprod(matrix(delta4),
-          t(uHvar)))
-          Wv4 <- as.numeric(crossprod(matrix(phi4), t(vHvar)))
-          Wu5 <- as.numeric(crossprod(matrix(delta5),
-          t(uHvar)))
-          Wv5 <- as.numeric(crossprod(matrix(phi5), t(vHvar)))
-        }
-      }
-    }
-    if (object$nuZUvar > 1 || object$nvZVvar > 1)
-      cat("Variances averaged over observations     \n\n")
-    cRes <- c(cRes, sigmaSq1 = mean(exp(Wu1)) + mean(exp(Wv1)),
-      lambdaSq1 = mean(exp(Wu1))/mean(exp(Wv1)), sigmauSq1 = mean(exp(Wu1)),
-      sigmavSq1 = mean(exp(Wv1)), sigma1 = sqrt(mean(exp(Wu1)) +
-        mean(exp(Wv1))), lambda1 = sqrt(mean(exp(Wu1))/mean(exp(Wv1))),
-      sigmau1 = sqrt(mean(exp(Wu1))), sigmav1 = sqrt(mean(exp(Wv1))),
-      gamma1 = mean(exp(Wu1))/(mean(exp(Wu1)) + mean(exp(Wv1))),
-      sigmaSq2 = mean(exp(Wu2)) + mean(exp(Wv2)), lambdaSq2 = mean(exp(Wu2))/mean(exp(Wv2)),
-      sigmauSq2 = mean(exp(Wu2)), sigmavSq2 = mean(exp(Wv2)),
-      sigma2 = sqrt(mean(exp(Wu2)) + mean(exp(Wv2))), lambda2 = sqrt(mean(exp(Wu2))/mean(exp(Wv2))),
-      sigmau2 = sqrt(mean(exp(Wu2))), sigmav2 = sqrt(mean(exp(Wv2))),
-      gamma2 = mean(exp(Wu2))/(mean(exp(Wu2)) + mean(exp(Wv2))))
-    if (object$nClasses == 3) {
-      cRes <- c(cRes, sigmaSq3 = mean(exp(Wu3)) + mean(exp(Wv3)),
-        lambdaSq3 = mean(exp(Wu3))/mean(exp(Wv3)), sigmauSq3 = mean(exp(Wu3)),
-        sigmavSq3 = mean(exp(Wv3)), sigma3 = sqrt(mean(exp(Wu3)) +
-          mean(exp(Wv3))), lambda3 = sqrt(mean(exp(Wu3))/mean(exp(Wv3))),
-        sigmau3 = sqrt(mean(exp(Wu3))), sigmav3 = sqrt(mean(exp(Wv3))),
-        gamma3 = mean(exp(Wu3))/(mean(exp(Wu3)) + mean(exp(Wv3))))
-    } else {
-      if (object$nClasses == 4) {
-        cRes <- c(cRes, sigmaSq3 = mean(exp(Wu3)) + mean(exp(Wv3)),
-          lambdaSq3 = mean(exp(Wu3))/mean(exp(Wv3)),
-          sigmauSq3 = mean(exp(Wu3)), sigmavSq3 = mean(exp(Wv3)),
-          sigma3 = sqrt(mean(exp(Wu3)) + mean(exp(Wv3))),
-          lambda3 = sqrt(mean(exp(Wu3))/mean(exp(Wv3))),
-          sigmau3 = sqrt(mean(exp(Wu3))), sigmav3 = sqrt(mean(exp(Wv3))),
-          gamma3 = mean(exp(Wu3))/(mean(exp(Wu3)) + mean(exp(Wv3))),
-          sigmaSq4 = mean(exp(Wu4)) + mean(exp(Wv4)),
-          lambdaSq4 = mean(exp(Wu4))/mean(exp(Wv4)),
-          sigmauSq4 = mean(exp(Wu4)), sigmavSq4 = mean(exp(Wv4)),
-          sigma4 = sqrt(mean(exp(Wu4)) + mean(exp(Wv4))),
-          lambda4 = sqrt(mean(exp(Wu4))/mean(exp(Wv4))),
-          sigmau4 = sqrt(mean(exp(Wu4))), sigmav4 = sqrt(mean(exp(Wv4))),
-          gamma4 = mean(exp(Wu4))/(mean(exp(Wu4)) + mean(exp(Wv4))))
-      } else {
-        if (object$nClasses == 5) {
-          cRes <- c(cRes, sigmaSq3 = mean(exp(Wu3)) +
-          mean(exp(Wv3)), lambdaSq3 = mean(exp(Wu3))/mean(exp(Wv3)),
-          sigmauSq3 = mean(exp(Wu3)), sigmavSq3 = mean(exp(Wv3)),
-          sigma3 = sqrt(mean(exp(Wu3)) + mean(exp(Wv3))),
-          lambda3 = sqrt(mean(exp(Wu3))/mean(exp(Wv3))),
-          sigmau3 = sqrt(mean(exp(Wu3))), sigmav3 = sqrt(mean(exp(Wv3))),
-          gamma3 = mean(exp(Wu3))/(mean(exp(Wu3)) +
-            mean(exp(Wv3))), sigmaSq4 = mean(exp(Wu4)) +
-            mean(exp(Wv4)), lambdaSq4 = mean(exp(Wu4))/mean(exp(Wv4)),
-          sigmauSq4 = mean(exp(Wu4)), sigmavSq4 = mean(exp(Wv4)),
-          sigma4 = sqrt(mean(exp(Wu4)) + mean(exp(Wv4))),
-          lambda4 = sqrt(mean(exp(Wu4))/mean(exp(Wv4))),
-          sigmau4 = sqrt(mean(exp(Wu4))), sigmav4 = sqrt(mean(exp(Wv4))),
-          gamma4 = mean(exp(Wu4))/(mean(exp(Wu4)) +
-            mean(exp(Wv4))), sigmaSq5 = mean(exp(Wu5)) +
-            mean(exp(Wv5)), lambdaSq5 = mean(exp(Wu5))/mean(exp(Wv5)),
-          sigmauSq5 = mean(exp(Wu5)), sigmavSq5 = mean(exp(Wv5)),
-          sigma5 = sqrt(mean(exp(Wu5)) + mean(exp(Wv5))),
-          lambda5 = sqrt(mean(exp(Wu5))/mean(exp(Wv5))),
-          sigmau5 = sqrt(mean(exp(Wu5))), sigmav5 = sqrt(mean(exp(Wv5))),
-          gamma5 = mean(exp(Wu5))/(mean(exp(Wu5)) +
-            mean(exp(Wv5))))
-        }
-      }
-    }
-  }
-  return(cRes)
+  coef.sfamixturecross(object = object, extraPar = extraPar, ...)
+}
+
+# Shared mixture method ----------
+#' @rdname coef
+#' @export
+coef.sfamixturecross <- function(object, extraPar = FALSE, ...) {
+  coef.sfacross(object = object, extraPar = extraPar, ...)
 }
 
 # coefficients from summary.sfalcmcross ----------
 #' @rdname coef
+#' @encoding UTF-8
 #' @aliases coef.summary.sfalcmcross
 #' @export
 coef.summary.sfalcmcross <- function(object, ...) {
-  object$mlRes
+  coef.summary.sfamixturecross(object, ...)
 }
+
+#' @rdname coef
+#' @export
+coef.summary.sfamixturecross <- function(object, ...) object$mlRes
 
 # coefficients from sfaselectioncross ----------
 #' @rdname coef
+#' @encoding UTF-8
 #' @aliases coef.sfaselectioncross
 #' @export
-coef.sfaselectioncross <- function(object, extraPar = FALSE,
-  ...) {
-  if (length(extraPar) != 1 || !is.logical(extraPar[1]))
-    stop("argument 'extraPar' must be a single logical value",
-      call. = FALSE)
-  cRes <- object$mlParam
-  if (extraPar) {
-    delta <- object$mlParam[(object$nXvar + 1):(object$nXvar +
-      object$nuZUvar)]
-    phi <- object$mlParam[(object$nXvar + object$nuZUvar +
-      1):(object$nXvar + object$nuZUvar + object$nvZVvar)]
-    uHvar <- model.matrix(object$formula, data = object$dataTable[object$dataTable$selectDum ==
-      1, ], rhs = 2)
-    vHvar <- model.matrix(object$formula, data = object$dataTable[object$dataTable$selectDum ==
-      1, ], rhs = 3)
-    Wu <- as.numeric(crossprod(matrix(delta), t(uHvar)))
-    Wv <- as.numeric(crossprod(matrix(phi), t(vHvar)))
-    if (object$nuZUvar > 1 || object$nvZVvar > 1)
-      cat("Variances averaged over observations     \n\n")
-    cRes <- c(cRes, sigmaSq = mean(exp(Wu)) + mean(exp(Wv)),
-      lambdaSq = mean(exp(Wu))/mean(exp(Wv)), sigmauSq = mean(exp(Wu)),
-      sigmavSq = mean(exp(Wv)), sigma = sqrt(mean(exp(Wu)) +
-        mean(exp(Wv))), lambda = sqrt(mean(exp(Wu))/mean(exp(Wv))),
-      sigmau = sqrt(mean(exp(Wu))), sigmav = sqrt(mean(exp(Wv))),
-      gamma = mean(exp(Wu))/(mean(exp(Wu)) + mean(exp(Wv))))
-  }
-  return(cRes)
+coef.sfaselectioncross <- function(object, extraPar = FALSE, ...) {
+  coef.sfacross(object = object, extraPar = extraPar, ...)
 }
 
 # coefficients from summary.sfaselectioncross ----------
 #' @rdname coef
+#' @encoding UTF-8
 #' @aliases coef.summary.sfaselectioncross
 #' @export
-coef.summary.sfaselectioncross <- function(object, ...) {
-  object$mlRes
+coef.summary.sfaselectioncross <- function(object, ...) object$mlRes
+
+# coefficients from sfaendocross ----------
+#' @rdname coef
+#' @encoding UTF-8
+#' @aliases coef.sfaendocross
+#' @export
+coef.sfaendocross <- function(object, block = "all", ...) {
+  .sfa_endo_unused(...)
+  object$mlParam[.sfa_endo_block(object, block)]
+}
+
+# coefficients from summary.sfaendocross ----------
+#' @rdname coef
+#' @encoding UTF-8
+#' @aliases coef.summary.sfaendocross
+#' @export
+coef.summary.sfaendocross <- function(object, ...) {
+  .sfa_endo_unused(...)
+  object$coefficients
+}
+
+# coefficients from sfametacross ----------
+#' @rdname coef
+#' @encoding UTF-8
+#' @aliases coef.sfametacross
+#' @export
+coef.sfametacross <- function(
+  object,
+  stage = c("groups", "meta", "all"),
+  group = NULL,
+  ...
+) {
+  .sfa_meta_require_current(object)
+  .sfa_meta_unused(...)
+  stage <- match.arg(stage)
+  if (stage != "groups" && !is.null(group)) {
+    stop("'group' applies only to the group stage.", call. = FALSE)
+  }
+  if (stage == "all") {
+    return(list(
+      groups = coef(object, "groups"),
+      meta = if (object$approach == "amsler") NULL else coef(object, "meta")
+    ))
+  }
+  if (stage == "groups") {
+    if (!is.null(group)) {
+      return(coef(.sfa_meta_stage(object, stage, group)))
+    }
+    return(lapply(object$groups, stats::coef))
+  }
+  if (!is.null(group)) {
+    stop("'group' applies only to group coefficients.", call. = FALSE)
+  }
+  if (object$approach == "amsler") {
+    stop("Amsler estimates no additional meta coefficients.", call. = FALSE)
+  }
+  if (object$approach == "battese") {
+    object$meta$coefficients
+  } else {
+    coef(object$meta$fit)
+  }
+}
+
+# coefficients from summary.sfametacross ----------
+#' @rdname coef
+#' @encoding UTF-8
+#' @aliases coef.summary.sfametacross
+#' @export
+coef.summary.sfametacross <- function(
+  object,
+  stage = c("groups", "meta"),
+  group = NULL,
+  ...
+) {
+  .sfa_meta_unused(...)
+  stage <- match.arg(stage)
+  if (stage == "meta") {
+    return(object$meta)
+  }
+  if (is.null(group)) {
+    return(lapply(object$groups, stats::coef))
+  }
+  if (length(group) != 1L || !as.character(group) %in% names(object$groups)) {
+    stop("Unknown group.", call. = FALSE)
+  }
+  coef(object$groups[[as.character(group)]])
+}
+
+# coefficients from sfabootstrap ----------
+#' @rdname sfabootstrap-methods
+#' @export
+coef.sfabootstrap <- function(object, ..., details = FALSE) {
+  estimate <- coef(.sfa_boot_base(object), ...)
+  if (!details) {
+    return(estimate)
+  }
+  list(
+    estimate = estimate,
+    bootstrap = .sfa_boot_table(object, "coefficients"),
+    draws = object$bootstrap$draws
+  )
+}
+
+# coefficients from summary.sfabootstrap ----------
+#' @rdname sfabootstrap-methods
+#' @export
+coef.summary.sfabootstrap <- function(object, ...) {
+  if (isTRUE(object$bootstrapOnly)) {
+    return(object$bootstrapSummary)
+  }
+  class(object) <- setdiff(class(object), "summary.sfabootstrap")
+  coef(object, ...)
 }

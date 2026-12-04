@@ -1,61 +1,66 @@
 ################################################################################
-#                                                                              #
-# R functions for the sfaR package                                             #
-#                                                                              #
+#
+# R functions for the sfaR package
+#
 ################################################################################
 
-#------------------------------------------------------------------------------#
-# Residuals of model (v - S * u)                                               #
-# Models: + Cross sectional & Pooled data                                      #
-#           -Stochastic Frontier Analysis                                      #
-#           -Latent Class Stochastic Frontier Analysis                         #
-#           -Sample selection correction for Stochastic Frontier Model         #
-# Data: Cross sectional data & Pooled data                                     #
-#------------------------------------------------------------------------------#
+#-------------------------------------------------------------------------------
+# Residuals of model (V - S * U)
+# Models:   -Cross sectional & Pooled data Stochastic Frontier Analysis
+#           -Finite Mixtures of Stochastic Frontiers
+#           -Sample selection correction for Stochastic Frontier Model
+#           -Endogeneity Correction Stochastic Frontier Analysis
+#           -Metafrontier Stochastic Frontier Analysis
+#           -Bootstrapped inference for Stochastic Frontier Analysis
+# Data: Cross sectional data & Pooled data
+#-------------------------------------------------------------------------------
 
-#' Extract residuals of stochastic frontier models
+#' Extract estimated composite residuals
 #'
-#' This function returns the residuals' values from stochastic frontier models 
-#' estimated with \code{\link{sfacross}}, \code{\link{sfalcmcross}}, or
-#'  \code{\link{sfaselectioncross}}.
+#' @param object A fitted frontier or its summary.
+#'   For `sfaendocross` and `sfametacross`, supply the fitted object rather
+#'   than its compact summary list.
+#' @param type Residual types are `"corrected"`, `"uncorrected"`, and
+#'   `"reduced"`.
+#' @param ... Additional arguments reserved for method extensions.
 #'
-#' @param object A stochastic frontier model returned
-#' by \code{\link{sfacross}}, \code{\link{sfalcmcross}}, or
-#' \code{\link{sfaselectioncross}}.
-#' @param \dots Currently ignored.
+#' @details
+#' Endogenous corrected residuals are the observed response minus the
+#' structural frontier and fitted control correction;
+#' uncorrected residuals omit that correction.
+#' `type="reduced"` returns the matrix of reduced-form residuals.
+#' Metafrontier residuals are own-group composed residuals, not an estimated
+#' technology gap or residuals from the generated-response stage.
+#'
+#' LCM, ZISF, MISF, CNSF, GZISF and nested fits share the `sfamixturecross`
+#' base class.
+#' The shared methods use this base class;
+#' `sfalcmcross` methods forward to them for compatibility.
+#'
+#' Residuals are y - X beta at the fitted coefficients: estimates of the
+#' composite disturbance V - S U.
+#' They are not inefficiency estimates.
+#' Values remain on the supplied response scale.
+#' No exponentiation or inefficiency adjustment is applied.
+#' Retained row order includes zero-weight rows, and selection models retain
+#' `NA` for nonselected observations.
+#'
+#' @return A numeric vector for a single frontier;
+#' a data frame with one column per class for a flat mixture, or one per
+#' technology for \code{\link{sfanlccross}}.
+#' Vector names and data-frame row names preserve fitted row labels, including
+#' labels for repeated subset observations.
 #'
 #' @name residuals
-#'
-#' @return When the \code{object} is of class \code{'sfacross'}, or 
-#' \code{'sfaselectioncross'}, \code{\link{residuals}} returns a vector of 
-#' residuals values.
-#' 
-#' When the \code{object} is of \code{'sfalcmcross'}, 
-#' \code{\link{residuals}} returns a data frame containing the residuals values 
-#' for each latent class, where each variable ends with \code{'_c#'}, 
-#' \code{'#'} being the class number.
-#'
-#' @note The residuals values are ordered in the same way as the corresponding
-#' observations in the dataset used for the estimation.
-#'
+#' @encoding UTF-8
 # @author K Hervé Dakpo
-#'
-#' @seealso \code{\link{sfacross}}, for the stochastic frontier analysis model
-#' fitting function using cross-sectional or pooled data.
-#' 
-#' \code{\link{sfalcmcross}}, for the latent class stochastic frontier analysis
-#' model fitting function using cross-sectional or pooled data.
-#' 
-#' \code{\link{sfaselectioncross}} for sample selection in stochastic frontier 
-#' model fitting function using cross-sectional or pooled data.
-#'
 #' @keywords methods residuals
-#'
 #' @examples
-#' 
+#'
 #' \dontrun{
-#' ## Using data on fossil fuel fired steam electric power generation plants in the U.S.
-#' # Translog SFA (cost function) truncated normal with scaling property
+#' # Using data on fossil fuel fired steam electric power generation plants in
+#' # the U.S.
+#' ## Translog SFA (cost function) truncated normal with scaling property
 #' tl_u_ts <- sfacross(formula = log(tc/wf) ~ log(y) + I(1/2 * (log(y))^2) +
 #' log(wl/wf) + log(wk/wf) + I(1/2 * (log(wl/wf))^2) + I(1/2 * (log(wk/wf))^2) +
 #' I(log(wl/wf) * log(wk/wf)) + I(log(y) * log(wl/wf)) + I(log(y) * log(wk/wf)),
@@ -64,9 +69,9 @@
 #' resid.tl_u_ts <- residuals(tl_u_ts)
 #' head(resid.tl_u_ts)
 #'
-#' ## Using data on eighty-two countries production (GDP)
-#' # LCM Cobb Douglas (production function) half normal distribution
-#' cb_2c_h <- sfalcmcross(formula = ly ~ lk + ll + yr, udist = 'hnormal', 
+#' # Using data on eighty-two countries production (GDP)
+#' ## LCM Cobb Douglas (production function) half normal distribution
+#' cb_2c_h <- sfalcmcross(formula = ly ~ lk + ll + yr, udist = 'hnormal',
 #' data = worldprod, S = 1)
 #' resid.cb_2c_h <- residuals(cb_2c_h)
 #' head(resid.cb_2c_h)
@@ -76,40 +81,86 @@
 #' @export
 # residuals from sfacross ----------
 residuals.sfacross <- function(object, ...) {
-  object$dataTable$mlResiduals
+  value <- object$dataTable$mlResiduals
+  if (length(value) != nrow(object$dataTable)) {
+    stop("Stored fitted diagnostics have the wrong length.", call. = FALSE)
+  }
+  names(value) <- rownames(object$dataTable)
+  value
 }
 
 # residuals from sfalcmcross ----------
 #' @rdname residuals
+#' @encoding UTF-8
 #' @aliases residuals.sfalcmcross
 #' @export
 residuals.sfalcmcross <- function(object, ...) {
-  if (object$nClasses == 2) {
-    object$dataTable[c("mlResiduals_c1",
-      "mlResiduals_c2")]
-  } else {
-    if (object$nClasses == 3) {
-      object$dataTable[c("mlResiduals_c1",
-        "mlResiduals_c2", "mlResiduals_c3")]
-    } else {
-      if (object$nClasses == 4) {
-        object$dataTable[c("mlResiduals_c1",
-          "mlResiduals_c2", "mlResiduals_c3", "mlResiduals_c4")]
-      } else {
-        if (object$nClasses == 5) {
-          object$dataTable[c("mlResiduals_c1",
-          "mlResiduals_c2", "mlResiduals_c3", "mlResiduals_c4",
-          "mlResiduals_c5")]
-        }
-      }
-    }
+  residuals.sfamixturecross(object = object, ...)
+}
+
+# Shared mixture method ----------
+#' @rdname residuals
+#' @export
+residuals.sfamixturecross <- function(object, ...) {
+  K <- .sfa_number(object$nClasses, "nClasses", 2, integer = TRUE)
+  columns <- paste0(
+    "mlResiduals_c",
+    if (identical(object$mixtureKind, "nlc")) seq.int(1L, K, 2L) else seq_len(K)
+  )
+  if (!all(columns %in% names(object$dataTable))) {
+    stop("Class-specific diagnostic columns are missing.", call. = FALSE)
   }
+  result <- object$dataTable[columns]
+  if (identical(object$mixtureKind, "nlc")) {
+    names(result) <- paste0("technology", seq_len(object$nTechnologies))
+  }
+  result
 }
 
 # residuals from sfaselectioncross ----------
 #' @rdname residuals
+#' @encoding UTF-8
 #' @aliases residuals.sfaselectioncross
 #' @export
 residuals.sfaselectioncross <- function(object, ...) {
-  object$dataTable$mlResiduals
+  value <- object$dataTable$mlResiduals
+  if (length(value) != nrow(object$dataTable)) {
+    stop("Stored fitted diagnostics have the wrong length.", call. = FALSE)
+  }
+  names(value) <- rownames(object$dataTable)
+  value
+}
+
+# residuals from sfaendocross ----------
+#' @rdname residuals
+#' @encoding UTF-8
+#' @aliases residuals.sfaendocross
+#' @export
+residuals.sfaendocross <- function(
+  object,
+  type = c("corrected", "uncorrected", "reduced"),
+  ...
+) {
+  .sfa_endo_unused(...)
+  type <- match.arg(type)
+  if (type == "reduced") {
+    return(predict(object, type = "reduced_residuals"))
+  }
+  y <- .sfa_endo_response(object, object$modelData)
+  y -
+    predict(
+      object,
+      type = if (type == "corrected") "conditional_frontier" else "frontier"
+    )
+}
+
+# residuals from sfametacross ----------
+#' @rdname residuals
+#' @encoding UTF-8
+#' @aliases residuals.sfametacross
+#' @export
+residuals.sfametacross <- function(object, ...) {
+  .sfa_meta_unused(...)
+  prep <- .sfa_meta_data(object, response = TRUE)
+  stats::setNames(prep$y - predict(object), rownames(prep$data))
 }
