@@ -1,4 +1,6 @@
-year <- sub("-.*", "", meta$Date)
+date <- meta$Date
+if (is.null(date) || !length(date) || !nzchar(date)) date <- meta$`Date/Publication`
+year <- if (is.null(date) || !length(date) || !nzchar(date)) format(Sys.Date(), "%Y") else sub("-.*", "", date)
 vers <- sprintf("R package version %s", meta$Version)
 
 citHeader("To cite the 'sfaR' package in publications please use:")
@@ -17,7 +19,7 @@ bibentry(bibtype = "Manual",
          paste("Dakpo KH., Desjeux Y., Henningsen A. and Latruffe L. (",
                year,
                "). sfaR: Stochastic Frontier Analysis Routines. ",
-               vers, ".", 
+               vers,
                ", url: https://CRAN.R-project.org/package=sfaR/.", 
                sep=""))
 
