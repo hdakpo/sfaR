@@ -31,20 +31,6 @@
 #'
 #' @aliases sfacross print.sfacross
 #'
-#' @param control Named numerical estimation settings.
-#'   See \code{\link{sfaR-control}} for defaults, scaling and KKT checks.
-#'   Settings are shared by optimizer stages unless a stage overrides them.
-#'   Final KKT checks use the common tolerances.
-#' @param deAdaptive Logical, default `TRUE`.
-#'   For DE, `TRUE` selects the initial grid automatically.
-#'   With `FALSE`, `Nodes` determines a fixed symmetric grid on the transformed
-#'   interval \eqn{[-5, 5]}.
-#'   Even requests are rounded up to the next odd count.
-#'   The retained count can be smaller after endpoint filtering.
-#'   A final check evaluates finer and wider grids at the fitted parameters.
-#'   It never replaces the fitted DE grid or refits the model.
-#'   Failure is reported in `intInfo$accuracy` and produces a warning.
-#'   The option is ignored when the resolved integration rule is not DE.
 #' @param formula A two-sided formula with one response and one right-hand side.
 #'   Include the desired response transformation explicitly, for example
 #'   `log(output) ~ log(capital) + log(labor)`.
@@ -103,7 +89,7 @@
 #'   \item{`"lindley"`}{Lindley (Yenilmez, 2024).}
 #'   \item{`"nakagami"`}{Nakagami (Stead, 2024).}
 #'   \item{`"invgauss"`}{Inverse Gaussian (Ghadge, 2012).}
-#'   \item{`"birnsaun"`}{Birnbaum-Saunders.}
+#'   \item{`"birnsaun"`}{Birnbaum-Saunders (This package).}
 #'   \item{`"gengamma"`}{Generalized gamma (Griffin, 2008).}
 #'   \item{`"betaexpo"`}{Beta-exponential (Nigusie, 2023).}
 #'   \item{`"gb2"`}{Generalized beta of the second kind (Makieła, 2022).}
@@ -141,9 +127,9 @@
 #'   \item{`"cg_descent"`}{Hager-Zhang conjugate-gradient optimization using
 #'     CG_DESCENT 6.8.}
 #'   \item{`"mla"`}{Marquardt-Levenberg optimization using the optional
-#'     \pkg{marqLevAlg} package.}
+#'     \CRANpkg{marqLevAlg} package.}
 #'   \item{`"arc"`}{Adaptive cubic regularization using the optional
-#'     \pkg{arcopt} package.}
+#'     \CRANpkg{arcopt} package.}
 #'   \item{`"solnp"`}{Nonlinear optimization using the optional
 #'     \pkg{Rsolnp} package.}
 #'   \item{`"ipopt"`}{IPOPT using the optional \pkg{ipoptr} package.}
@@ -225,6 +211,20 @@
 #'   [base::message()] even when `FALSE`.
 #'   Wrap the fit in [base::suppressMessages()] to silence these messages;
 #'   numerical warnings and errors are unaffected.
+#' @param control Named numerical estimation settings.
+#'   See \code{\link{sfaR-control}} for defaults, scaling and KKT checks.
+#'   Settings are shared by optimizer stages unless a stage overrides them.
+#'   Final KKT checks use the common tolerances.
+#' @param deAdaptive Logical, default `TRUE`.
+#'   For DE, `TRUE` selects the initial grid automatically.
+#'   With `FALSE`, `Nodes` determines a fixed symmetric grid on the transformed
+#'   interval \eqn{[-5, 5]}.
+#'   Even requests are rounded up to the next odd count.
+#'   The retained count can be smaller after endpoint filtering.
+#'   A final check evaluates finer and wider grids at the fitted parameters.
+#'   It never replaces the fitted DE grid or refits the model.
+#'   Failure is reported in `intInfo$accuracy` and produces a warning.
+#'   The option is ignored when the resolved integration rule is not DE.
 #' @param x A fitted `sfacross` object for the print or sandwich methods.
 #' @param ... Named legacy numerical arguments, accepted during migration.
 #'   New calls should use `control`.
@@ -540,21 +540,14 @@
 #' outcome.
 #' Warnings arising while constructing starting values are captured as
 #' `initialization$notes` when finite usable starts are obtained.
-#' Starting-value moment calculations are stored in `initialization$moments`,
-#' or by class in `initialization$classes` for mixtures.
+#' Starting-value moment calculations are stored in `initialization$moments`.
 #' The starting vector is stored in `startVal`.
-#' If an automatic mixture initializer fails but a valid fallback is available,
-#' the fallback and its reason are recorded.
 #' Detailed notes are printed only when `printInfo = TRUE` and remain visible
 #' in `summary()`.
 #' Opposite-sign OLS residual skewness is a stored diagnostic note.
 #' Invalid starts and failed required initialization remain errors.
 #' Warnings from the actual optimization and final numerical checks are not
 #' suppressed by this starting-value policy.
-#' For mixture preliminary fits, warnings are recorded with their
-#' initialization notes;
-#' main-fit warnings retain their existing behavior.
-#' Supplying complete mixture starts skips automatic initialization.
 #'
 #' @section Local optimality diagnostics:
 #' `convergenceDiagnostics$kkt1` checks parameter feasibility and the final
@@ -767,27 +760,27 @@
 #' 'bfgs')
 #' summary(cb_p_ge)
 #'
+#' cb_p_wb <- sfacross(formula = log(PROD) ~ log(AREA) + log(LABOR) + log(NPK) +
+#' log(OTHER), udist = 'weibull', data = ricephil, S = 1, method =
+#' 'bfgs', intRule = "gl", Nodes = 32)
+#' summary(cb_p_wb)
+#'
+#' ## Compare with a higher fixed Gaussian order:
+#'
+#' cb_p_wb2 <- sfacross(formula = log(PROD) ~ log(AREA) + log(LABOR) +
+#' log(NPK) + log(OTHER), udist = 'weibull', data = ricephil, S = 1, method =
+#' 'bfgs', intRule = "gl", Nodes = 96)
+#' summary(cb_p_wb2)
+#'
 #' # Using data on U.S. electric utility industry
 #' ## Cost frontier Gamma distribution
 #' tl_u_g <- sfacross(formula = log(cost/fprice) ~ log(output) +
 #' I(log(output)^2) +
 #' I(log(lprice/fprice)) + I(log(cprice/fprice)), udist = 'gamma', uhet = ~ 1,
-#' data = electricity, S = -1, method = 'bfgs', simType = 'halton', Nsim = 200,
-#' hessianType = 2)
+#' data = electricity, S = -1, method = 'bfgs', intRule = "sl",
+#' simType = 'halton', Nsim = 200, hessianType = 2)
 #' summary(tl_u_g)
 #'
-#' \dontrun{
-#' fit <- sfacross(log(PROD) ~ log(AREA) + log(LABOR), data = ricephil,
-#'                udist = "hnormal", uhet = ~ 1)
-#' efficiencies(fit)
-#' fit_g <- sfacross(log(PROD) ~ log(AREA) + log(LABOR), data = ricephil,
-#'                  udist = "gamma", intRule = "gl",
-#'                  Nodes = 96)
-#' # Compare with a higher fixed Gaussian order:
-#' finer_fit <- sfacross(log(PROD) ~ log(AREA) + log(LABOR),
-#'                         data = ricephil, udist = "gamma",
-#'                         intRule = "gl", Nodes = 640)
-#' }
 #'
 #' @export
 sfacross <- function(
@@ -822,8 +815,13 @@ sfacross <- function(
   control = list(),
   ...
 ) {
-  .sfa_control_bind(control, list(...), environment(), "cross",
-    print_supplied = !missing(printInfo))
+  .sfa_control_bind(
+    control,
+    list(...),
+    environment(),
+    "cross",
+    print_supplied = !missing(printInfo)
+  )
   tol <- control$tol
   gradtol <- control$gradtol
   kkt2tol <- control$kkt2tol
