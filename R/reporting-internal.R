@@ -1422,8 +1422,200 @@
     out
 }
 
+# Test the non-intercept frontier coefficients jointly ----------
+.sfa_report_frontier_wald <- function(
+    p,
+    V,
+    se,
+    view,
+    diagnostics = NULL,
+    covarianceSource = "Fitted parameter covariance",
+    integration_caution = FALSE
+) {
+    index <- view$index$frontier
+    columns <- colnames(view$matrices$Xvar)
+    if (length(index) != length(columns) || anyNA(columns)) {
+        stop(
+            "Frontier coefficient and design labels do not align.",
+            call. = FALSE
+        )
+    }
+    at <- index[columns != "(Intercept)"]
+    out <- list(
+        statistic = NA_real_,
+        df = length(at),
+        p.value = NA_real_,
+        coefficients = names(p)[at],
+        estimate = p[at],
+        hypothesis = "All non-intercept frontier coefficients are zero.",
+        covarianceSource = covarianceSource,
+        available = FALSE,
+        verified = FALSE,
+        caution = FALSE,
+        status = "unavailable",
+        reasons = character()
+    )
+    unavailable <- function(reason) {
+        out$reasons <- reason
+        out
+    }
+    if (!length(at)) {
+        return(unavailable("The frontier has no non-intercept coefficients."))
+    }
+    if (any(!is.finite(p[at]))) {
+        return(unavailable("One or more tested coefficients are nonfinite."))
+    }
+    if (
+        length(se) != length(p) || any(!is.finite(se[at])) || any(se[at] <= 0)
+    ) {
+        return(unavailable(paste0(
+            "Covariance-based standard errors are unavailable for one or ",
+            "more tested coefficients."
+        )))
+    }
+    B <- V[at, at, drop = FALSE]
+    if (any(!is.finite(B)) || any(diag(B) <= 0)) {
+        return(unavailable("The tested covariance block is not usable."))
+    }
+    scale <- sqrt(diag(B))
+    C <- sweep(sweep(B, 1L, scale, "/"), 2L, scale, "/")
+    if (
+        any(!is.finite(C)) ||
+            max(abs(C - t(C))) > 1e-8 * max(1, max(abs(C)))
+    ) {
+        return(unavailable(
+            "The tested covariance block is asymmetric or nonfinite."
+        ))
+    }
+    C <- (C + t(C)) / 2
+    eig <- tryCatch(
+        eigen(C, symmetric = TRUE, only.values = TRUE)$values,
+        error = function(e) NA_real_
+    )
+    if (
+        any(!is.finite(eig)) ||
+            min(eig) <= sqrt(.Machine$double.eps) * max(abs(eig))
+    ) {
+        return(unavailable(paste0(
+            "The tested covariance block is singular, ",
+            "indefinite or numerically ill conditioned."
+        )))
+    }
+    R <- tryCatch(chol(C), error = function(e) NULL)
+    if (is.null(R)) {
+        return(unavailable(
+            "The tested covariance block failed Cholesky factorization."
+        ))
+    }
+    z <- p[at] / scale
+    if (any(!is.finite(z))) {
+        return(unavailable(
+            "The standardized frontier coefficients overflow numeric range."
+        ))
+    }
+    W <- sum(forwardsolve(t(R), z)^2)
+    if (!is.finite(W)) {
+        return(unavailable(
+            "The frontier Wald statistic overflows numeric range."
+        ))
+    }
+    notes <- character()
+    if (is.null(diagnostics)) {
+        notes <- "Convergence diagnostics were not recorded."
+    } else {
+        checks <- c(
+            "success",
+            "kkt1",
+            "kkt2",
+            "information_valid",
+            "inference_ready"
+        )
+        if (
+            !all(vapply(
+                checks,
+                function(n) isTRUE(diagnostics[[n]]),
+                logical(1)
+            ))
+        ) {
+            notes <- c(
+                notes,
+                paste0(
+                    "Convergence, KKT or information checks ",
+                    "failed or were not fully recorded."
+                ),
+                diagnostics$notes
+            )
+        }
+        if (
+            any(
+                c(diagnostics$active_lower, diagnostics$active_upper),
+                na.rm = TRUE
+            )
+        ) {
+            notes <- c(
+                notes,
+                "Active parameter bounds require caution with Wald inference."
+            )
+        }
+    }
+    if (integration_caution) {
+        notes <- c(
+            notes,
+            "The requested final integration accuracy check did not pass."
+        )
+    }
+    if (any(!is.finite(se))) {
+        notes <- c(
+            notes,
+            paste0(
+                "The full coefficient covariance does not ",
+                "support every standard error."
+            )
+        )
+    }
+    out$statistic <- as.numeric(W)
+    out$p.value <- stats::pchisq(W, df = out$df, lower.tail = FALSE)
+    out$available <- TRUE
+    out$reasons <- unique(notes[nzchar(notes)])
+    out$caution <- length(out$reasons) > 0L
+    out$verified <- !out$caution
+    out$status <- if (out$caution) "computed_with_caution" else "available"
+    out
+}
+
+# Print joint frontier significance and diagnostic cautions ----------
+.sfa_report_frontier_wald_print <- function(wald, digits) {
+    if (is.null(wald)) {
+        return(invisible(NULL))
+    }
+    if (!isTRUE(wald$available)) {
+        .sfa_report_field("Frontier Wald test", "unavailable")
+        cat(paste(wald$reasons, collapse = " "), "\n")
+        return(invisible(NULL))
+    }
+    .sfa_report_field(
+        paste0("Frontier Wald chi2(", wald$df, ")"),
+        format(wald$statistic, digits = digits)
+    )
+    .sfa_report_field("Prob > chi2", format.pval(wald$p.value, digits = digits))
+    if (isTRUE(wald$caution)) {
+        cat(
+            "Joint frontier inference is shown with caution; see diagnostics.\n"
+        )
+    }
+    invisible(NULL)
+}
+
 # Summary preparation elements ----------
-.sfa_report_summary <- function(object, grad, ci, level, moments, efficiency) {
+.sfa_report_summary <- function(
+    object,
+    grad,
+    ci,
+    level,
+    moments,
+    efficiency,
+    frontierWald = FALSE
+) {
     for (n in c("grad", "ci", "moments", "efficiency")) {
         .sfa_logical(get(n), n)
     }
@@ -1567,6 +1759,26 @@
             character()
         }
     ))
+    object$frontierWald <- if (frontierWald) {
+        .sfa_report_frontier_wald(
+            p,
+            V,
+            inference$se,
+            views[[1L]],
+            diagnostics = diagnostics,
+            covarianceSource = object$hessianType %||%
+                "Fitted parameter covariance",
+            integration_caution = integration_caution
+        )
+    } else {
+        NULL
+    }
+    if (isTRUE(object$frontierWald$caution)) {
+        object$reportNotes <- unique(c(
+            object$reportNotes,
+            paste0("Frontier Wald test: ", object$frontierWald$reasons)
+        ))
+    }
     object$waldInference <- list(
         available = all(is.finite(inference$se)),
         status = if (all(is.finite(inference$se))) {
