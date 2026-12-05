@@ -67,6 +67,11 @@
 #' All attempted families remain visible in the comparison table.
 #' A fit is ranked only if it passes the required convergence and numerical
 #' checks and the selected criterion is available.
+#' For TIC, its separate `verified` flag must also be `TRUE`.
+#' A finite unverified TIC remains in the table with `TIC_verified = FALSE`
+#' and `TIC_status = "computed_with_caution"`, but receives no TIC rank.
+#' TIC verification does not add a ranking restriction when another criterion
+#' is selected.
 #'
 #' Equal node counts do not guarantee equal integration accuracy across
 #' families.
@@ -76,6 +81,7 @@
 #' subsequent coefficient inference does not incorporate family selection.
 #' @return An object of class `sfacrossMany`, containing named `fits`, a
 #' comparison table, per-family diagnostics, retained row indices and controls.
+#' The comparison includes `TIC_verified` and `TIC_status` alongside TIC.
 #' @seealso \code{\link{sfacross}}, \code{\link{ic}}
 #' @examples
 #' \dontrun{
@@ -108,7 +114,10 @@ sfacrossMany <- function(
   ...
 ) {
   if (!is.data.frame(data) || !nrow(data) || anyDuplicated(names(data))) {
-    stop("'data' must be a nonempty data frame with distinct column names.", call. = FALSE)
+    stop(
+      "'data' must be a nonempty data frame with distinct column names.",
+      call. = FALSE
+    )
   }
   dist <- if (identical(udist, "all")) {
     names(.sfacross_families)
@@ -116,7 +125,10 @@ sfacrossMany <- function(
     vapply(udist, function(d) .sfacross_family(d)$name, "")
   }
   if (!length(dist) || anyDuplicated(dist) || any(dist == "zero")) {
-    stop("Select distinct continuous inefficiency distributions.", call. = FALSE)
+    stop(
+      "Select distinct continuous inefficiency distributions.",
+      call. = FALSE
+    )
   }
   if (
     !is.list(familyControl) ||
@@ -133,9 +145,20 @@ sfacrossMany <- function(
   }
   criterion <- .sfa_ic_arguments(criterion, FALSE)
   .sfa_logical(deAdaptive, "deAdaptive")
-  common <- .sfa_control_args(c(list(deAdaptive = deAdaptive, method = method,
-    itermax = itermax, optimSequence = optimSequence, printInfo = printInfo,
-    control = control), list(...)), warn = TRUE)
+  common <- .sfa_control_args(
+    c(
+      list(
+        deAdaptive = deAdaptive,
+        method = method,
+        itermax = itermax,
+        optimSequence = optimSequence,
+        printInfo = printInfo,
+        control = control
+      ),
+      list(...)
+    ),
+    warn = TRUE
+  )
   common$control <- .sfa_control_resolve(common$control)
   if (
     length(common) && (is.null(names(common)) || anyDuplicated(names(common)))
@@ -276,6 +299,8 @@ sfacrossMany <- function(
         c("AIC", "BIC", "HQIC", "TIC")
       )
       checked <- FALSE
+      ticVerified <- FALSE
+      ticStatus <- "unavailable"
       ll <- p <- n <- NA_real_
       note <- results[[j]]$error %||% ""
       if (!is.null(f)) {
@@ -283,17 +308,26 @@ sfacrossMany <- function(
         ll <- f$mlLoglik
         p <- f$nParm
         n <- nobs(f)
-        for (k in names(values)) {
-          values[k] <- ic(f, k, details = TRUE)$value
-        }
+        records <- stats::setNames(
+          lapply(names(values), function(k) {
+            ic(f, k, details = TRUE)
+          }),
+          names(values)
+        )
+        values[] <- vapply(records, `[[`, numeric(1), "value")
+        ticVerified <- isTRUE(records$TIC$verified)
+        ticStatus <- records$TIC$status
         if (!checked) {
           note <- "Checked convergence or final numerical accuracy was not established."
         }
-        if (!is.finite(values[criterion])) {
-          note <- paste(
+        if (
+          !is.finite(values[criterion]) ||
+            (criterion == "TIC" && !ticVerified)
+        ) {
+          note <- trimws(paste(
             note,
-            paste(ic(f, criterion, details = TRUE)$reasons, collapse = "; ")
-          )
+            paste(records[[criterion]]$reasons, collapse = " ")
+          ))
         }
       }
       data.frame(
@@ -305,8 +339,12 @@ sfacrossMany <- function(
         BIC = values["BIC"],
         HQIC = values["HQIC"],
         TIC = values["TIC"],
+        TIC_verified = ticVerified,
+        TIC_status = ticStatus,
         checked = checked,
-        eligible = checked && is.finite(values[criterion]),
+        eligible = checked &&
+          is.finite(values[criterion]) &&
+          (criterion != "TIC" || ticVerified),
         note = note,
         row.names = NULL
       )

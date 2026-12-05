@@ -2509,6 +2509,7 @@ marginal <- function(object, ...) {
     effectiveParameters = NA_real_,
     penalty = NA_real_,
     available = FALSE,
+    verified = if (IC == "TIC") FALSE else NA,
     status = "unavailable",
     scope = scope,
     reasons = character(),
@@ -2558,12 +2559,20 @@ marginal <- function(object, ...) {
   if (details) {
     return(result)
   }
-  if (result$criterion == "TIC" && !result$available) {
-    warning(
-      "TIC unavailable: ",
-      paste(unique(result$reasons), collapse = "; "),
-      call. = FALSE
-    )
+  if (result$criterion == "TIC") {
+    if (!result$available) {
+      warning(
+        "TIC unavailable: ",
+        paste(unique(result$reasons), collapse = " "),
+        call. = FALSE
+      )
+    } else if (!isTRUE(result$verified)) {
+      warning(
+        "TIC computed with caution: ",
+        paste(unique(result$reasons), collapse = " "),
+        call. = FALSE
+      )
+    }
   }
   as.numeric(result$value)
 }
@@ -2876,12 +2885,12 @@ marginal <- function(object, ...) {
     return(result)
   }
   active <- w > 0
-  if (any(w[active] != 1)) {
+  if (any(abs(w[active] - 1) > 64 * .Machine$double.eps)) {
     result$status <- "unsupported"
     result$reasons <- "TIC currently requires unit positive fitted weights; non-unit frequency/survey/analytic weights need a declared weighting interpretation."
     return(result)
   }
-  reasons <- character()
+  cautions <- character()
   labels <- names(p)
   if (
     !is.numeric(p) ||
@@ -2902,20 +2911,20 @@ marginal <- function(object, ...) {
       !isTRUE(d$kkt2) ||
       !isTRUE(d$information_valid)
   ) {
-    reasons <- c(
-      reasons,
-      "Successful convergence, KKT1, KKT2 and full-information checks are required."
+    cautions <- c(
+      cautions,
+      "Convergence, KKT1, KKT2 or full-information checks failed or were not recorded."
     )
   }
   if (any(c(d$active_lower, d$active_upper), na.rm = TRUE)) {
-    reasons <- c(
-      reasons,
-      "Active parameter bounds preclude regular interior TIC."
+    cautions <- c(
+      cautions,
+      "Active parameter bounds prevent verification of a regular interior fit."
     )
   }
   if (.sfa_order_inference_failed(object)) {
-    reasons <- c(
-      reasons,
+    cautions <- c(
+      cautions,
       "The requested final quadrature accuracy check failed or was not verified."
     )
   }
@@ -2923,14 +2932,14 @@ marginal <- function(object, ...) {
   H <- if (endo) object$jointHessian else object$hessianAD
   if (!is.matrix(S) || nrow(S) != length(w)) {
     result$reasons <- c(
-      reasons,
+      cautions,
       "Observation scores do not align with the fitted weight rows."
     )
     return(result)
   }
   S <- S[active, , drop = FALSE]
   penalty <- .sfa_ic_tic_penalty(H, S, labels)
-  reasons <- c(reasons, penalty$reasons)
+  numerical <- penalty$reasons
   tolerance <- d$gradient_tolerance
   if (
     !is.numeric(tolerance) ||
@@ -2938,25 +2947,25 @@ marginal <- function(object, ...) {
       !is.finite(tolerance) ||
       tolerance <= 0
   ) {
-    reasons <- c(
-      reasons,
+    cautions <- c(
+      cautions,
       "A recorded positive fitted score tolerance is required."
     )
   } else if (is.numeric(S) && all(is.finite(S))) {
     score <- colSums(S)
     roundoff <- 64 * .Machine$double.eps * pmax(1, colSums(abs(S)))
     if (any(!is.finite(score)) || any(abs(score) > tolerance + roundoff)) {
-      reasons <- c(
-        reasons,
+      cautions <- c(
+        cautions,
         "The active observation-score sum exceeds the fitted convergence tolerance."
       )
     }
   }
   if (!is.finite(result$logLik)) {
-    reasons <- c(reasons, "The fitted log-likelihood is not finite.")
+    numerical <- c(numerical, "The fitted log-likelihood is not finite.")
   }
   if (mixture) {
-    reasons <- c(reasons, .sfa_ic_mixture_reasons(object, active, length(p)))
+    cautions <- c(cautions, .sfa_ic_mixture_reasons(object, active, length(p)))
   }
   result$diagnostics <- c(
     penalty$diagnostics,
@@ -2969,17 +2978,29 @@ marginal <- function(object, ...) {
       weights = "Unit positive fitted weights; zero-weight rows excluded"
     )
   )
-  result$reasons <- unique(reasons)
-  if (!length(result$reasons)) {
+  result$reasons <- unique(c(numerical, cautions))
+  if (!length(numerical)) {
     result$effectiveParameters <- penalty$effectiveParameters
     result$penalty <- 2 * result$effectiveParameters
     result$value <- -2 * result$logLik + result$penalty
     result$available <- is.finite(result$value)
-    result$status <- if (result$available) "available" else "unavailable"
     if (!result$available) {
-      result$reasons <- "The resulting TIC overflows numeric range."
+      result$value <- NA_real_
+      result$reasons <- unique(c(
+        "The resulting TIC overflows numeric range.",
+        result$reasons
+      ))
     }
   }
+  result$verified <- result$available && !length(cautions)
+  result$status <- if (!result$available) {
+    "unavailable"
+  } else if (result$verified) {
+    "available"
+  } else {
+    "computed_with_caution"
+  }
+
   result
 }
 

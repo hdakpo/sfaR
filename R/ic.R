@@ -35,7 +35,7 @@
 #' @param details Logical, default `FALSE`.
 #'   Must be named.
 #'   `TRUE` returns the value, log criterion, observation and parameter counts,
-#'   effective parameter count, penalty, scope, status, reasons and diagnostics.
+#'   effective parameter count, penalty, scope, verification and reasons.
 #'   Pooled group TIC also contains named group results in `components`.
 #' @param ... Unused arguments are rejected.
 #'
@@ -82,17 +82,29 @@
 #' eigenvalue exceeding `sqrt(.Machine$double.eps)` times its largest.
 #' No pseudoinverse, ridge adjustment or eigenvalue repair is used.
 #'
-#' Available TIC requires recorded successful convergence, KKT1, KKT2 and full
-#' information checks, no active parameter bounds, and an observation-score sum
-#' within the fitted `gradtol`, allowing floating-point summation error.
-#' A failed requested final Gaussian-order check also precludes TIC.
+#' A finite TIC is reported whenever the log likelihood, aligned scores and
+#' observed information support the calculation in an eligible model scope.
+#' Numerical availability is separate from verification of the fitted solution.
+#' Convergence, KKT1, KKT2, information flags, active parameter bounds, the
+#' observation-score sum and requested final integration checks determine
+#' verification.
+#' Failed or missing checks retain a computable value with diagnostic cautions.
+#' They do not suppress it solely because optimization stopped early.
 #' These checks do not certify a global maximum or theoretical regularity.
 #' The criterion concerns the fitted numerical likelihood approximation;
 #' quadrature and simulation sensitivity should still be assessed.
-#' In contrast to covariance-based SE reporting, a numerically computable trace
-#' alone does not make an unverified fit eligible for TIC selection.
 #'
-#' Positive fitted likelihood weights must equal one;
+#' With `details = FALSE`, an unverified finite TIC issues a warning.
+#' With `details = TRUE`, it returns `available = TRUE`, `verified = FALSE`,
+#' `status = "computed_with_caution"` and explanatory `reasons` without warning.
+#' A verified TIC has `status = "available"` and `verified = TRUE`.
+#' Unusable curvature, nonfinite or misaligned scores and unsupported estimator
+#' scopes still return an unavailable value.
+#' \code{\link{sfacrossMany}} displays finite unverified TIC values but excludes
+#' them from automatic TIC rankings.
+#'
+#' Positive fitted likelihood weights must equal one, allowing absolute
+#' rounding error up to `64 * .Machine$double.eps`;
 #' zero-weight rows are excluded from the score cross-product.
 #' Frequency, survey and other non-unit fitted weights are unsupported for TIC
 #' because they require an explicit sampling/weighting interpretation.
@@ -115,11 +127,16 @@
 #' Identical exact-zero component densities in different nested technologies do
 #'  not by themselves make TIC unavailable.
 #' Recorded mixture information/variance-collapse diagnostics are also checked.
-#' These are conservative numerical/support checks, not a proof of mixture
-#' identifiability or justification for singular class-number comparisons.
+#' These support checks determine verification, not numerical availability.
+#' A computable TIC from weak or coincident components is flagged as unverified.
+#' The checks do not prove mixture identifiability or justify singular
+#' class-number comparisons.
 #'
 #' Metafrontier TIC is available for individual observed groups or their pooled
 #' independent likelihood, whose TIC penalties add across groups.
+#' A pooled TIC is available only if every group has a computable value.
+#' It is verified only if all group TIC results are verified.
+#' Group-labelled cautions remain in the pooled details.
 #' This additivity does not change the existing pooled BIC/HQIC formulas.
 #' Classical TIC is unavailable for Huang's generated-response meta stage,
 #' two-step endogeneity, or selection/switching estimators with fitted first
@@ -133,9 +150,11 @@
 #' Unavailable TIC returns `NA_real_` with a warning explaining why.
 #' With `details=TRUE`, a list is returned without availability warnings.
 #' Its fields are `criterion`, `value`, `logLik`, `nobs`, `nParameters`,
-#' `effectiveParameters`, `penalty`, `available`, `status`, `scope`, `reasons`,
-#' `diagnostics`, `notes` and `components`.
-#' `status` is `"available"`, `"unavailable"`, or `"unsupported"`.
+#' `effectiveParameters`, `penalty`, `available`, `verified`, `status`, `scope`,
+#' `reasons`, `diagnostics`, `notes` and `components`.
+#' `status` is `"available"`, `"computed_with_caution"`, `"unavailable"` or
+#' `"unsupported"`.
+#' `verified` is `NA` for AIC, BIC and HQIC, whose formulas are unchanged.
 #' Invalid arguments still give errors.
 #' Standard `AIC()` and `BIC()` remain available through fitted `logLik()`
 #' methods.
@@ -263,7 +282,12 @@ ic.sfametacross <- function(
       result$components <- components
       result$available <- all(vapply(components, `[[`, logical(1), "available"))
       if (result$available) {
-        result$status <- "available"
+        result$verified <- all(vapply(components, `[[`, logical(1), "verified"))
+        result$status <- if (result$verified) {
+          "available"
+        } else {
+          "computed_with_caution"
+        }
         result$effectiveParameters <- sum(vapply(
           components,
           `[[`,
@@ -272,6 +296,12 @@ ic.sfametacross <- function(
         ))
         result$penalty <- 2 * result$effectiveParameters
         result$value <- -2 * result$logLik + result$penalty
+        if (!is.finite(result$value)) {
+          result$value <- NA_real_
+          result$available <- result$verified <- FALSE
+          result$status <- "unavailable"
+          result$reasons <- "The pooled TIC overflows numeric range."
+        }
       } else {
         result$status <- if (
           any(vapply(
@@ -284,15 +314,18 @@ ic.sfametacross <- function(
         } else {
           "unavailable"
         }
-        result$reasons <- unlist(
+      }
+      result$reasons <- unique(c(
+        result$reasons,
+        unlist(
           lapply(names(components), function(g) {
-            if (!components[[g]]$available) {
+            if (!isTRUE(components[[g]]$verified)) {
               paste0("Group '", g, "': ", components[[g]]$reasons)
             }
           }),
           use.names = FALSE
         )
-      }
+      ))
     }
   } else {
     ll <- logLik(object, stage = stage, group = group)
