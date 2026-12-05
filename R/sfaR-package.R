@@ -22,6 +22,11 @@
 #' observations, with nineteen inefficiency distributions.
 #' The package includes ordinary frontiers, finite mixtures, sample-selection
 #' and switching models, endogenous frontiers and known-group metafrontiers.
+#' The package heavily relies on automatic differentiation for derivatives using
+#' the \CRANpkg{TMB} package.
+#' Fifteen potential optimization algorithms can be used for solving for the
+#' different models.
+#' 
 #'
 #' @name sfaR-package
 #' @encoding UTF-8
@@ -43,7 +48,7 @@
 #' Structured ZISF, MISF, CNSF and GZISF models share selected coefficients or
 #' add an exact-zero inefficiency component.
 #' \code{\link{sfanlccross}} nests continuous and exact-zero inefficiency
-#' branches within one to ten technologies.
+#' branches within two to ten technologies.
 #' All of these models inherit from `sfamixturecross` and share reporting and
 #' prediction methods.
 #' See \code{\link{sfamixturecross}} for the model restrictions and examples.
@@ -52,13 +57,14 @@
 #' \code{\link{sfaendocross}} handles continuous endogenous regressors by joint
 #' maximum likelihood or two-step control-function estimation.
 #' \code{\link{sfametacross}} compares observed group technologies using the
-#' Battese, Huang or Amsler approach.
+#' Battese et al. (2004), Huang et al. (2014) or Amsler et al. (20174) approach.
 #' Both interfaces allow all nineteen inefficiency distributions, subject to
 #' their model-specific assumptions.
 #'
 #' @section Sample-selection models:
 #' \code{\link{sfaselectioncross}} implements a two-stage selection frontier
-#' with any of nineteen inefficiency distributions and correlated normal noise.
+#' with any of the nineteen inefficiency distributions and correlated normal 
+#' noise.
 #' `modelType` selects one observed frontier (`"greene10"`) or two observed
 #' regimes (`"lai15"`);
 #' both use a shared first-stage probit and two-step covariance propagation.
