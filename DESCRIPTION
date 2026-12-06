@@ -7,16 +7,30 @@ Authors@R: c(
     person("Arne", "Henningsen", role = "aut"),
     person("Laure", "Latruffe", role = "aut")
   )
-Description: Maximum likelihood estimation of stochastic frontier models for 
-    cross-sectional or pooled observations. Single-frontier models support
-    nineteen inefficiency distributions with analytic, quadrature or simulated
-    likelihood evaluation. Latent-class models allow two to ten classes with class-specific inefficiency distributions and multinomial logit membership,
-    extending Caudill (2003) <doi:10.1007/s001810200147>, Orea and Kumbhakar (2004) <doi:10.1007/s00181-003-0184-2> and Dakpo et al. (2021) 
-    <doi:10.1111/1477-9552.12422>. Nested latent-class models allow one to ten technologies, each with an exact zero-inefficiency branch and a continuous inefficiency branch followinging Orea and Jamasb (2017) <doi:10.5547/01956574.38.4.lore>. Bounded-inefficiency frontiers support fixed or covariate-dependent upper bounds with nineteen parent distribution choices (Sikles et al. 2014 <doi:10.1007/978-1-4899-8008-3_3>). Known-group metafrontiers provide constrained envelopes (Battese et al. 2004 <doi:10.1023/B:Prod.0000012454.06094.29>), generated-response stochastic frontiers (Huang et al. 2024 <doi:10.1007/s11123-014-0402-2>) and counterfactual stochastic envelopes with group-specific distributions (Amsler et al. 2017 <doi:10.1080/07474938.2017.1308345>). Control-function frontiers support nineteen inefficiency distributions and handle continuous endogenous regressors by joint or two-step estimation (Karakaplan and Kutlu, 2027).
-    Sample-selection frontiers follow Greene (2010) <doi:10.1007/s11123-009-0159-1>. Methods provide efficiency predictions,
-    marginal and partial effects, information criteria, bootstrap confidence
-    intervals and estimation diagnostics. Single-frontier diagnostics include
-    functional-form tests, registered nested-distribution likelihood comparisons, distinguishability checks and case-deletion influence measures.
+Description: Estimation and post-estimation for stochastic frontier models
+    using cross-sectional or pooled observations. Single-frontier models
+    support nineteen inefficiency distributions with analytic, quadrature or
+    simulated likelihoods. Latent-class models allow two to ten classes with
+    class-specific distributions and equations, following Caudill (2003)
+    <doi:10.1007/s001810200147>, Orea and Kumbhakar (2004)
+    <doi:10.1007/s00181-003-0184-2> and Dakpo et al. (2021)
+    <doi:10.1111/1477-9552.12422>. Nested latent-class models allow one to ten
+    technologies, each with continuous and exact-zero inefficiency branches,
+    following Orea and Jamasb (2017) <doi:10.5547/01956574.38.4.lore>.
+    Bounded-inefficiency frontiers allow fixed or covariate-dependent bounds
+    with nineteen parent laws, extending Almanidis et al. (2014)
+    <doi:10.1007/978-1-4899-8008-3_3>. Known-group metafrontiers provide
+    constrained envelopes (Battese et al. 2004)
+    <doi:10.1023/B:PROD.0000012454.06094.29>, generated-response frontiers
+    (Huang et al. 2014) <doi:10.1007/s11123-014-0402-2> and counterfactual
+    stochastic envelopes (Amsler et al. 2017)
+    <doi:10.1080/07474938.2017.1308345>. Endogenous frontiers use joint
+    maximum likelihood or two-step estimation (Karakaplan and Kutlu, 2017).
+    Sample-selection frontiers follow Greene (2010)
+    <doi:10.1007/s11123-009-0159-1>, with observed switching regimes following
+    Lai (2015) <doi:10.1007/s11123-014-0410-2>. Methods provide predictions,
+    covariate effects, information criteria, bootstrap confidence intervals
+    and model-specific diagnostics.
 License: GPL (>= 3)
 URL: https://github.com/hdakpo/sfaR
 BugReports: https://github.com/hdakpo/sfaR/issues
@@ -43,6 +57,7 @@ Suggests:
     ipoptr,
     lmtest,
     marqLevAlg,
+    numDeriv,
     progressr,
     Rsolnp,
     testthat (>= 3.2.0)

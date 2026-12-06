@@ -22,11 +22,11 @@
 #' observations, with nineteen inefficiency distributions.
 #' The package includes ordinary frontiers, finite mixtures, sample-selection
 #' and switching models, endogenous frontiers and known-group metafrontiers.
-#' The package heavily relies on automatic differentiation for derivatives using
-#' the \CRANpkg{TMB} package.
-#' Fifteen potential optimization algorithms can be used for solving for the
-#' different models.
-#' 
+#' Likelihood and prediction derivatives use automatic differentiation through
+#' \CRANpkg{TMB} where available.
+#' Shared optimizer interfaces provide gradient-based and derivative-free
+#' algorithms.
+#'
 #'
 #' @name sfaR-package
 #' @encoding UTF-8
@@ -48,22 +48,28 @@
 #' Structured ZISF, MISF, CNSF and GZISF models share selected coefficients or
 #' add an exact-zero inefficiency component.
 #' \code{\link{sfanlccross}} nests continuous and exact-zero inefficiency
-#' branches within two to ten technologies.
+#' branches within one to ten technologies.
 #' All of these models inherit from `sfamixturecross` and share reporting and
 #' prediction methods.
 #' See \code{\link{sfamixturecross}} for the model restrictions and examples.
+#'
+#' @section Bounded inefficiency:
+#' \code{\link{sfabiecross}} fits a bounded prior by conditioning any of the
+#' nineteen parent laws on a fixed or covariate-dependent upper bound.
+#' Bounds, parent-law parameters and reporting targets have distinct meanings;
+#' see its help page for the identification and inference restrictions.
 #'
 #' @section Endogenous frontiers and metafrontiers:
 #' \code{\link{sfaendocross}} handles continuous endogenous regressors by joint
 #' maximum likelihood or two-step control-function estimation.
 #' \code{\link{sfametacross}} compares observed group technologies using the
-#' Battese et al. (2004), Huang et al. (2014) or Amsler et al. (20174) approach.
+#' Battese et al. (2004), Huang et al. (2014) or Amsler et al. (2017) approach.
 #' Both interfaces allow all nineteen inefficiency distributions, subject to
 #' their model-specific assumptions.
 #'
 #' @section Sample-selection models:
 #' \code{\link{sfaselectioncross}} implements a two-stage selection frontier
-#' with any of the nineteen inefficiency distributions and correlated normal 
+#' with any of the nineteen inefficiency distributions and correlated normal
 #' noise.
 #' `modelType` selects one observed frontier (`"greene10"`) or two observed
 #' regimes (`"lai15"`);
