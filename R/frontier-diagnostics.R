@@ -16,13 +16,22 @@
 #' @param alternative A larger nested sfacross fit, or `NULL` to test for no
 #'   inefficiency.
 #'   When supplied, `object` is the restricted model.
-#' @param calibration `"auto"`, `"bootstrap"`, `"chisq"`, or `"none"`.
-#'   Auto uses chi-squared calibration for regular finite restrictions.
-#'   It uses a restricted-null parametric bootstrap for no inefficiency,
-#'   registered singular embeddings and embedded nulls on optimizer bounds.
-#'   No universal chi-squared mixture is assigned across the nineteen families.
+#' @param calibration `"auto"`, `"bootstrap"`, `"chisq"`, `"chibar"`, or
+#'   `"none"`.
+#'   For a one-fit no-inefficiency test, auto uses chi-bar-square calibration
+#'   for a registered family when its specification checks pass.
+#'   Other specifications use bootstrap calibration.
+#'   The registered families and assumptions are described below.
+#'   For two-fit comparisons, auto uses chi-squared calibration for regular
+#'   finite restrictions and bootstrap for singular or boundary embeddings.
+#'   Explicit `"chibar"` is rejected outside its registered scope.
+#'   `"none"` returns the statistic with an unavailable p-value;
+#'   it does not change the statistic's theoretical null distribution.
 #' @param B Number of null bootstrap replications, default 199.
-#'   Use at least 999 for a final analysis and inspect Monte Carlo uncertainty.
+#'   Used only when bootstrap calibration is selected.
+#'   With all replications successful, `1 / (B + 1)` is the smallest reported
+#'   bootstrap p-value.
+#'   Choose `B` for the required resolution and inspect Monte Carlo uncertainty.
 #' @param seed Reproducible outer simulation seed.
 #'   The caller's random state is restored.
 #' @param parallel Use the existing future plan, default `FALSE`.
@@ -42,6 +51,11 @@
 #'   one.
 #'   Lower values explicitly permit a p-value conditional on successful jobs.
 #'   Every failed job remains in the returned record.
+#' @param refine Automatically refine failed fits on their fitted integration
+#'   grid, default `TRUE`.
+#'   The recorded objective, score and KKT2 tolerances and parameter bounds are
+#'   retained.
+#'   Use `FALSE` to disable these conditional attempts.
 #' @details
 #' The statistic is twice the unrestricted minus restricted log likelihood.
 #' Fits must use identical retained rows, shared data, response expression,
@@ -64,16 +78,72 @@
 #' Normal location parameters must also admit zero for the checked closure.
 #' Zero inefficiency is generally a boundary with unidentified nuisance
 #' parameters, so ordinary degrees-of-freedom subtraction is inappropriate.
-#' Bootstrap samples come from this restricted Gaussian model.
+#' The registered constant-scale families are half-normal, exponential,
+#' Rayleigh, generalized exponential, Lindley, uniform, weighted exponential
+#' and truncated skewed Laplace.
+#' Their asymptotic reference is a half-and-half mixture of a point mass at zero
+#' and a chi-squared distribution with one degree of freedom.
+#' For exponential inefficiency, `sigma_u` is both the mean and standard
+#' deviation, so the no-inefficiency null has `sigma_u = 0`.
+#' Generalized exponential here has its exponentiated shape fixed at two.
+#' After profiling the frontier intercept and total variance, seven families
+#' have the same one-sided third-order skewness departure.
+#' Lindley's changing mixture approaches the exponential distribution locally.
+#' Weighted exponential and truncated skewed Laplace retain this same score
+#' direction uniformly over their compactified shape ranges.
+#' Uniform inefficiency instead has a one-sided fourth-order negative-kurtosis
+#' departure, giving the same mixture with a different local scale rate.
+#' The technical appendix develops these profiled likelihood arguments.
+#' Their assumptions include independent correctly specified observations,
+#' a regular fixed design, positive null noise variance and consistent
+#' maximization of the likelihood over its declared domain.
+#' Numerical checks and null simulations assess implementation and finite-sample
+#' behavior;
+#' they do not prove global maximization for a particular fit.
+#' Lee (1993) treats the classical half-normal singular-information problem.
+#' Stata's frontier manual also documents the mixture for ordinary exponential
+#' inefficiency.
+#' For a positive statistic `d`, its p-value is
+#' `0.5 * pchisq(d, 1, lower.tail = FALSE)`.
+#' A zero statistic has p-value one.
+#' The 5 percent critical value is `qchisq(0.9, 1)`.
+#' Registration requires one nonzero constant column in each of `uhet` and
+#' `vhet`, a free constant direction in the frontier design and unbounded
+#' optimizer coordinates.
+#' Constant columns need not be named `(Intercept)`.
+#' Other inefficiency laws, nonconstant variance equations, a frontier without
+#' a constant direction, and finite coefficient boxes are outside this analytic
+#' registration.
+#' This is a conservative implementation scope, not a claim that every omitted
+#' case lacks an asymptotic result.
+#' No universal mixture is inferred by counting parameters that disappear under
+#' the no-inefficiency null.
+#'
+#' Bootstrap samples come from the restricted Gaussian model.
 #' Both the Gaussian and frontier models are re-estimated on each sample.
 #' The Gaussian limit is included explicitly as a candidate in the alternative
 #' closure, permitting an LR statistic of zero without requiring an invertible
 #' interior frontier Hessian.
-#' Weak Gaussian-boundary refits receive an additional polishing stage,
-#' with both attempts recorded.
-#' Bounded fits retain their constraints in an nlminb retry;
-#' unbounded fits use a Newton stage.
-#' Material optimization failures remain failed jobs.
+#' Each refinement stage allows at most two attempts of 200 iterations on the
+#' fitted criterion.
+#' Newton's method is used without finite coefficient bounds;
+#' bounded fits use `nlminb` with the recorded bounds.
+#' A checked Newton correction may supply the next start when the likelihood
+#' changes at floating-point precision but the score still exceeds `gradtol`.
+#' It must reduce the score and respect the original objective tolerance.
+#' It cannot replace the final test-specific convergence checks.
+#' Gaussian-boundary LR verification retains its optimizer, projected-score
+#' and feasibility checks, including the explicit Gaussian closure candidate.
+#' It does not impose an invertible full native information matrix on fits
+#' approaching that boundary.
+#' Unresolved failures still withhold the p-value.
+#'
+#' The Gaussian null keeps its existing numerical criteria: objective tolerance
+#' `1e-12` and maximum projected score strictly below `1e-4`.
+#' If needed, it receives up to two bounded or unbounded `nlminb` retries using
+#' those same criteria.
+#' Its refinement record identifies these null-model settings separately from
+#' the fitted frontier controls.
 #'
 #' With two fits, the shared registry supports finite embeddings between
 #' distributions, as listed by \code{\link{nestingSFA}}, and nested equations
@@ -144,9 +214,10 @@
 #' Regular restricted-model checks remain required for the observed sample.
 #' Bootstrap refits may attain declared constraints when their feasible score
 #' and curvature checks pass.
-#' A stationary, feasible fit whose backend failed receives one recorded
-#' restart, with an objective tolerance no tighter than \eqn{10^{-10}}.
-#' Score and curvature tolerances remain unchanged.
+#' Failed observed and bootstrap fits use the same shared refinement policy,
+#' with their test-specific checks retained.
+#' Unlike the earlier stationary restart, it does not change objective
+#' tolerances.
 #' At a registered singular alternative, finite feasible stationary fits do not
 #' need an invertible full native Hessian for this bootstrap LR calculation.
 #' This relaxation does not apply to chi-squared inference or to arbitrary
@@ -178,10 +249,48 @@
 #' and the larger model's attempted starts.
 #' A computable statistic is retained when a p-value is unavailable.
 #'
+#' @section Calibration and refinement records:
+#' `calibrationRequested` records the one-fit request, while `calibration` names
+#' the reference actually used.
+#' `chiBarSquare` records analytic eligibility and its reasons.
+#' For a supported model it includes mixture weights, component degrees of
+#' freedom and critical values.
+#' Its `id` identifies the family-specific constant-scale registration.
+#' `localOrder` is four for uniform and three for the other registered families.
+#' This is the order of the first surviving cumulant, not chi-squared degrees
+#' of freedom.
+#' `departure` is `negative_kurtosis` for uniform and `oriented_skewness`
+#' otherwise.
+#' Unsupported models do not receive mixture weights.
+#' `refinement` stores observed-fit attempt histories;
+#' bootstrap jobs retain their corresponding histories as well.
+#' Two-fit histories distinguish initial and finer-grid refinement and the
+#' selected larger-model search.
+#' Each history records controls, starting and final coefficients, likelihoods,
+#' convergence checks, captured conditions and the selected attempt.
+#' A higher unverified alternative criterion still prevents inference from a
+#' lower verified point.
+#' Final integration checks are repeated after accepted refinement.
+#' Original fitted objects are unchanged.
+#'
 #' @references
 #' Coelli, T.J. (1995). Estimators and hypothesis tests for a stochastic
 #' frontier function: A Monte Carlo analysis.
 #' \emph{Journal of Productivity Analysis}, \bold{6}, 247--268.
+#'
+#' Lee, L.-F. (1993).
+#' Asymptotic distribution of the maximum likelihood estimator for a stochastic
+#' frontier function model with a singular information matrix.
+#' \emph{Econometric Theory}, \bold{9}, 413--430.
+#'
+#' Kodde, D.A., and Palm, F.C. (1986).
+#' Wald criteria for jointly testing equality and inequality restrictions.
+#' \emph{Econometrica}, \bold{54}, 1243--1248.
+#'
+#' StataCorp.
+#' \emph{Stata Base Reference Manual}, frontier: Stochastic frontier models,
+#' pp. 6--8.
+#' \url{https://www.stata.com/manuals/rfrontier.pdf}.
 #'
 #' @seealso \code{\link{nestingSFA}}, \code{\link{resettestSFA}},
 #'   \code{\link{vuongtestSFA}},
@@ -189,19 +298,28 @@
 #' @examples
 #' \dontrun{
 #' fit <- sfacross(log(PROD) ~ log(AREA) + log(LABOR), data = ricephil)
-#' lrtestSFA(fit, B = 999)
+#' lrtestSFA(fit)
+#' lrtestSFA(fit, calibration = "chibar")
+#' exp_fit <- update(fit, udist = "exponential")
+#' lrtestSFA(exp_fit)
+#' lrtestSFA(exp_fit, calibration = "chibar")
+#' ray_fit <- update(fit, udist = "rayleigh")
+#' ray_lr <- lrtestSFA(ray_fit)
+#' ray_lr$chiBarSquare
+#' lrtestSFA(fit, calibration = "bootstrap", B = 999)
 #' larger <- update(fit, formula = . ~ . + I(log(AREA)^2))
 #' lrtestSFA(fit, larger)
 #' future::plan(future::multisession, workers = 2)
 #' progressr::handlers("txtprogressbar")
-#' lrtestSFA(fit, B = 999, parallel = TRUE, progress = TRUE)
+#' lrtestSFA(fit, calibration = "bootstrap", B = 999,
+#'           parallel = TRUE, progress = TRUE)
 #' future::plan(future::sequential)
 #' }
 #' @export
 lrtestSFA <- function(
   object,
   alternative = NULL,
-  calibration = c("auto", "bootstrap", "chisq", "none"),
+  calibration = c("auto", "bootstrap", "chisq", "chibar", "none"),
   B = 199L,
   seed = 12345L,
   parallel = FALSE,
@@ -209,9 +327,12 @@ lrtestSFA <- function(
   refitControl = list(),
   checkAccuracy = TRUE,
   accuracyTol = 1e-5,
-  minSuccess = 1
+  minSuccess = 1,
+  refine = TRUE
 ) {
   calibration <- match.arg(calibration)
+  requestedCalibration <- calibration
+  .sfa_logical(refine, "refine")
   control <- .sfa_diag_control(refitControl)
   B <- .sfa_number(B, "B", 1, integer = TRUE)
   minSuccess <- .sfa_number(minSuccess, "minSuccess", 0, 1, strict = TRUE)
@@ -219,6 +340,9 @@ lrtestSFA <- function(
   .sfa_logical(checkAccuracy, "checkAccuracy")
   .sfa_logical(parallel, "parallel")
   .sfa_logical(progress, "progress")
+  if (!is.null(alternative) && calibration == "chibar") {
+    stop("Chi-bar-square calibration is registered only for supported one-fit no-inefficiency tests.", call. = FALSE)
+  }
   if (!is.null(alternative)) {
     .sfa_diag_pair(object, alternative)
   }
@@ -236,18 +360,25 @@ lrtestSFA <- function(
       control,
       checkAccuracy,
       accuracyTol,
-      minSuccess
+      minSuccess,
+      refine
     ))
   }
   b <- a
+  mixture <- .sfa_diag_chibar(b)
+  if (calibration == "chibar" && !mixture$supported) {
+    stop("Chi-bar-square calibration is not supported: ",
+      paste(mixture$reasons, collapse = " "),
+      " Use 'auto', 'bootstrap' or 'none'.", call. = FALSE)
+  }
   if (calibration == "auto") {
-    calibration <- "bootstrap"
+    calibration <- if (mixture$supported) "chibar" else "bootstrap"
   }
   if (calibration == "chisq") {
     stop(
       paste0(
         "No-inefficiency tests require boundary calibration; ",
-        "use 'bootstrap' or 'none'."
+        "use 'auto', 'bootstrap', 'none', or 'chibar' for a registered case."
       ),
       call. = FALSE
     )
@@ -258,13 +389,21 @@ lrtestSFA <- function(
       call. = FALSE
     )
   }
-  null <- .sfa_diag_gaussian(a)
+  null <- .sfa_diag_gaussian(a, refine = refine)
+  domain <- .sfa_nest_domain(b)
+  initialAlternative <- b$mlLoglik
+  refined <- .sfa_diag_refine(b, enabled = refine && domain$passed,
+    check = function(f) {
+      if (.sfa_diag_boundary_ok(f, null, accuracyTol)) character() else
+        "The alternative did not pass the boundary-aware convergence check."
+    }, scope = "Gaussian-boundary LR")
+  b <- refined$fit
+  a <- b
   raw <- 2 * (b$mlLoglik - null$logLik)
   statistic <- max(0, raw)
   accuracy <- list(
     alternative = .sfa_diag_accuracy(b, checkAccuracy, accuracyTol)
   )
-  domain <- .sfa_nest_domain(b)
   reasons <- c(
     domain$reasons,
     if (!null$success) "The Gaussian null did not converge.",
@@ -272,6 +411,11 @@ lrtestSFA <- function(
       "The alternative did not pass the boundary-aware convergence check."
     }
   )
+  seen <- c(initialAlternative, vapply(refined$history$attempts,
+    function(z) z$logLik %||% NA_real_, numeric(1)))
+  if (any(seen > b$mlLoglik + accuracyTol, na.rm = TRUE)) {
+    reasons <- c(reasons, "A higher alternative criterion remains unverified.")
+  }
   if (!accuracy$alternative$passed) {
     reasons <- c(
       reasons,
@@ -280,27 +424,33 @@ lrtestSFA <- function(
   }
   p <- NA_real_
   boot <- NULL
+  if (!length(reasons) && calibration == "chibar") {
+    p <- .sfa_diag_chibar_tail(statistic)
+  }
   if (!length(reasons) && calibration == "bootstrap") {
     worker <- function(i) {
       .sfa_diag_capture({
         data <- a$modelData
         data$.sfa_boot_response <- stats::rnorm(nrow(data), null$mean, null$sd)
-        trial <- .sfa_diag_zero_fit(b, data, control, accuracyTol)
+        trial <- .sfa_diag_zero_fit(b, data, control, accuracyTol, refine)
         full <- trial$fit
         g <- trial$null
-        if (!g$success || !.sfa_diag_boundary_ok(full, g, accuracyTol)) {
+        if (!g$success || !.sfa_diag_boundary_ok(full, g, accuracyTol) ||
+          trial$higherUnverified) {
           .sfa_diag_failure(
             "A simulated Gaussian/frontier comparison did not converge.",
             convergence = full$convergenceDiagnostics,
             null = g,
-            attempts = trial$attempts
+            attempts = trial$attempts,
+            refinement = trial$refinement
           )
         }
         checked <- .sfa_diag_accuracy(full, checkAccuracy, accuracyTol)
         if (!checked$passed) {
           .sfa_diag_failure(
             "A simulated comparison failed its final accuracy check.",
-            full = checked
+            full = checked,
+            refinement = trial$refinement
           )
         }
         list(
@@ -309,7 +459,8 @@ lrtestSFA <- function(
           restrictedConvergence = g$success,
           accuracy = list(full = checked, restricted = list(passed = TRUE)),
           notes = attr(full, "diagnosticRefit"),
-          attempts = trial$attempts
+          attempts = trial$attempts,
+          refinement = trial$refinement
         )
       })
     }
@@ -320,7 +471,8 @@ lrtestSFA <- function(
         null = null,
         control = control,
         accuracyTol = accuracyTol,
-        checkAccuracy = checkAccuracy
+        checkAccuracy = checkAccuracy,
+        refine = refine
       ),
       parent = asNamespace("sfaR")
     )
@@ -346,6 +498,10 @@ lrtestSFA <- function(
     a$udist,
     reasons = reasons,
     calibration = calibration,
+    calibrationRequested = requestedCalibration,
+    chiBarSquare = mixture,
+    refinement = list(restricted = null$refinement, alternative = refined$history),
+    refine = refine,
     bootstrap = boot,
     accuracy = accuracy,
     domainChecks = list(alternative = domain),
@@ -372,7 +528,8 @@ lrtest.sfacross <- function(
   refitControl = list(),
   checkAccuracy = TRUE,
   accuracyTol = 1e-5,
-  minSuccess = 1
+  minSuccess = 1,
+  refine = TRUE
 ) {
   dots <- list(...)
   if (
@@ -393,7 +550,8 @@ lrtest.sfacross <- function(
     refitControl,
     checkAccuracy,
     accuracyTol,
-    minSuccess
+    minSuccess,
+    refine
   )
 }
 
@@ -420,11 +578,22 @@ lrtest.sfacross <- function(
 #' Under bootstrap calibration, the restricted model is re-estimated and its
 #' powers are rebuilt separately for each simulated response.
 #' Auto calibration uses a regular interior chi-squared reference.
+#' Chi-bar-square calibration is not registered for this equality-restriction
+#' test.
+#' The restricted fit is refined before constructing its fitted-index powers.
+#' The enlarged fit and bootstrap comparisons use the same unchanged-tolerance
+#' refinement policy as `lrtestSFA()`.
+#' `refine = FALSE` disables those conditional attempts.
+#' `calibration = "none"` still returns the statistic without a p-value.
 #' The test concerns the frontier functional form conditional on the specified
 #' error distributions and does not isolate a unique source of misspecification.
 #' @return An `sfaDiagnostic`/`htest` result with effective rank, requested
 #' powers, reference fits, captured refitting messages and accuracy records.
 #' Bootstrap results retain every replication, including failures.
+#' `resetIndexCoefficients` records the coefficients used to build the powers.
+#' `refinement$indexReference` records any refinement before that construction.
+#' The returned comparison fits are the actual fits used for the reported
+#' likelihood difference.
 #' @references
 #' Ramsey, J.B. (1969).
 #' Tests for specification errors in classical linear
@@ -443,7 +612,7 @@ lrtest.sfacross <- function(
 resettestSFA <- function(
   object,
   power = 2:3,
-  calibration = c("auto", "bootstrap", "chisq", "none"),
+  calibration = c("auto", "bootstrap", "chisq", "chibar", "none"),
   B = 199L,
   seed = 12345L,
   parallel = FALSE,
@@ -451,7 +620,8 @@ resettestSFA <- function(
   refitControl = list(),
   checkAccuracy = TRUE,
   accuracyTol = 1e-5,
-  minSuccess = 1
+  minSuccess = 1,
+  refine = TRUE
 ) {
   if (
     !is.numeric(power) ||
@@ -466,6 +636,10 @@ resettestSFA <- function(
     )
   }
   calibration <- match.arg(calibration)
+  .sfa_logical(refine, "refine")
+  if (calibration == "chibar") {
+    stop("RESET uses chi-squared or bootstrap calibration; chi-bar-square is not registered for this test.", call. = FALSE)
+  }
   if (calibration == "auto") {
     calibration <- "chisq"
   }
@@ -475,6 +649,8 @@ resettestSFA <- function(
   .sfa_logical(progress, "progress")
   control <- .sfa_diag_control(refitControl)
   a <- .sfa_diag_prepare(object, control)
+  indexed <- .sfa_diag_refine(a, refine)
+  a <- indexed$fit
   setup <- .sfa_diag_reset_design(a, power)
   b <- .sfa_diag_refit(
     a,
@@ -494,23 +670,28 @@ resettestSFA <- function(
       calibration
     },
     checkAccuracy = checkAccuracy,
-    accuracyTol = accuracyTol
+    accuracyTol = accuracyTol,
+    refine = refine
   )
   test$method <- "Frontier RESET likelihood-ratio test"
   test$powers <- power
   test$effectiveRank <- setup$df
   test$calibration <- calibration
-  test$fits$restricted <- a
+  test$refinement$indexReference <- indexed$history
+  test$resetIndexCoefficients <- a$mlParam
   if (calibration == "bootstrap" && !length(test$reasons)) {
     worker <- function(i) {
       .sfa_diag_capture({
         data <- .sfa_parametric_data(a)
         fit <- .sfa_diag_refit(a, data, control)
+        refined <- .sfa_diag_refine(fit, refine)
+        fit <- refined$fit
         if (length(.sfa_diag_reasons(fit))) {
           .sfa_diag_failure(
             "The simulated restricted RESET fit did not converge.",
             convergence = fit$convergenceDiagnostics,
-            notes = attr(fit, "diagnosticRefit")
+            notes = attr(fit, "diagnosticRefit"),
+            refinement = refined$history
           )
         }
         result <- resettestSFA(
@@ -518,7 +699,8 @@ resettestSFA <- function(
           power = power,
           calibration = "none",
           checkAccuracy = checkAccuracy,
-          accuracyTol = accuracyTol
+          accuracyTol = accuracyTol,
+          refine = refine
         )
         if (length(result$reasons) || result$effectiveRank != setup$df) {
           .sfa_diag_failure(
@@ -532,7 +714,9 @@ resettestSFA <- function(
         list(
           statistic = unname(result$statistic),
           convergence = fit$convergenceDiagnostics,
-          accuracy = result$accuracy
+          accuracy = result$accuracy,
+          refinement = list(restricted = refined$history,
+            comparison = result$refinement)
         )
       })
     }
@@ -543,7 +727,8 @@ resettestSFA <- function(
         setup = setup,
         control = control,
         checkAccuracy = checkAccuracy,
-        accuracyTol = accuracyTol
+        accuracyTol = accuracyTol,
+        refine = refine
       ),
       parent = asNamespace("sfaR")
     )
@@ -840,6 +1025,33 @@ vuongtestSFA <- function(
 #' A deletion that loses identification, fails convergence or fails a requested
 #' finer-grid check receives an unavailable distance with an explanation.
 #' The full fit must pass convergence and curvature checks.
+#' Failed reference and deletion fits are refined automatically when their
+#' recorded controls and bounds are available.
+#' Refinement uses the fitted integration grid, with at most two attempts of
+#' 200 iterations each, stopping as soon as the checks pass.
+#' Unbounded fits use Newton's method;
+#' fits with finite parameter bounds use `nlminb`.
+#' The objective, score and KKT2 tolerances are preserved.
+#' If Newton's method stops above the score tolerance, a backtracked Newton
+#' correction may supply the next starting point.
+#' It must reduce the maximum absolute score and satisfy the same objective
+#' tolerance.
+#' At most eight step lengths are tried for that correction.
+#' It is recorded and cannot bypass the final optimizer or KKT checks.
+#' A refined fit must pass the original checks, and its log likelihood must not
+#' decrease beyond the recorded objective tolerance.
+#' The allowed decrease is `tol * max(1, abs(initialLogLik))`.
+#' Otherwise the original failed fit is retained and its distance stays `NA`.
+#' A failed fitted-grid check is not repaired by optimizer refinement.
+#' Use `refine = FALSE` to disable these attempts.
+#' If the reference fit fails these checks, no deletion model is estimated.
+#' The returned diagnostics identify the reference failure, and a warning
+#' explains why every requested distance is unavailable.
+#' Printed results also summarize failure reasons.
+#' Supplying `refitControl` refits the reference model as well as each deletion;
+#' this can be used to refine a fit whose optimizer stopped before satisfying
+#' the score tolerance.
+#' The original fitted object is unchanged.
 #' This exact deletion diagnostic is computationally expensive.
 #' It does not substitute a one-step score approximation.
 #' Simulated-likelihood fits are re-estimated by deterministic quadrature,
@@ -854,6 +1066,22 @@ vuongtestSFA <- function(
 #' records, controls and the reference fit.
 #' `cooks.distance()` returns a named numeric `sfaCook` vector, with job
 #' diagnostics and normalization in attributes.
+#' Its `reasons`, `referenceValid` and `referenceDiagnostics` attributes record
+#' the reference checks.
+#' For either result, `diagnostics` gives the requested row, success, failure
+#' reason and processing `stage` (`"reference"`, `"refit"`, `"refinement"`,
+#' `"alignment"`, `"convergence"`, `"accuracy"`, `"target"`, `"distance"`
+#' or `"complete"`).
+#' `jobs` retains captured output and detailed failure diagnostics.
+#' `referenceRefinement` records the reference attempts.
+#' Each job has a `refinement` record with starting and final coefficients,
+#' likelihoods, convergence checks, captured conditions and the selected
+#' attempt.
+#' `diagnostics$refined` and `diagnostics$refinementAttempts` summarize deletion
+#' recovery and the number of attempts.
+#' Cook-distance vectors retain `referenceRefinement` as an attribute.
+#' Use `attr(distance, "diagnostics")` for a Cook-distance vector, or
+#' `result$diagnostics` for an influence result.
 #' Both preserve the original retained-row order.
 #' @seealso \code{\link{sfacross}}, \code{\link{efficiencies}},
 #'   \code{\link{lrtestSFA}}
@@ -863,7 +1091,15 @@ vuongtestSFA <- function(
 #' d <- cooks.distance(fit, parallel = TRUE, progress = TRUE)
 #' head(sort(d, decreasing = TRUE))
 #' influence(fit, target = "efficiencies", cases = 1:10)
+#'
+#' # Inspect the checks and any automatic refinement attempts.
+#' attr(d, "diagnostics")
+#' attr(d, "referenceRefinement")
+#' # Disable automatic refinement when reproducing an earlier calculation.
+#' d <- cooks.distance(fit, cases = 1:5, refine = FALSE)
 #' }
+#' @param refine Refine failed reference or deletion fits automatically,
+#'   preserving their recorded tolerances and bounds.
 #' @export
 influence.sfacross <- function(
   model,
@@ -876,6 +1112,7 @@ influence.sfacross <- function(
   refitControl = list(),
   checkAccuracy = TRUE,
   accuracyTol = 1e-5,
+  refine = TRUE,
   ...
 ) {
   if (length(list(...))) {
@@ -899,6 +1136,7 @@ influence.sfacross <- function(
   }
   .sfa_logical(parallel, "parallel")
   .sfa_logical(progress, "progress")
+  .sfa_logical(refine, "refine")
   control <- .sfa_diag_control(refitControl)
   a <- .sfa_diag_prepare(model, control)
   n <- nrow(a$modelData)
@@ -914,6 +1152,9 @@ influence.sfacross <- function(
   ) {
     stop("'cases' must contain distinct retained-row positions.", call. = FALSE)
   }
+  refined <- .sfa_diag_refine(a, refine)
+  a <- refined$fit
+  referenceRefinement <- refined$history
   if (target == "efficiencies") {
     statistic <- .sfa_diag_statistic(a, statistic)
   }
@@ -941,21 +1182,41 @@ influence.sfacross <- function(
       "The reference fit failed its final quadrature accuracy check."
     )
   }
+  if (length(reasons)) {
+    reasons <- unique(c(reasons, a$convergenceDiagnostics$notes))
+  }
   worker <- function(i) {
-    .sfa_diag_capture({
+    stage <- "reference"
+    refinement <- NULL
+    job <- .sfa_diag_capture({
       if (length(reasons)) {
-        stop(paste(reasons, collapse = " "))
+        .sfa_diag_failure(
+          paste(reasons, collapse = " "),
+          convergence = a$convergenceDiagnostics,
+          accuracy = accuracy
+        )
       }
+      stage <- "refit"
       fit <- .sfa_diag_refit(a, a$modelData[-i, , drop = FALSE], control)
+      stage <- "refinement"
+      refined <- .sfa_diag_refine(fit, refine)
+      fit <- refined$fit
+      refinement <- refined$history
+      stage <- "alignment"
       aligned <- .sfa_boot_align_scalar(fit, a, a$modelData)
+      stage <- "convergence"
       why <- .sfa_diag_reasons(fit)
       if (length(why)) {
         .sfa_diag_failure(
-          paste(why, collapse = " "),
+          paste(
+            unique(c(why, fit$convergenceDiagnostics$notes)),
+            collapse = " "
+          ),
           convergence = fit$convergenceDiagnostics,
           notes = attr(fit, "diagnosticRefit")
         )
       }
+      stage <- "accuracy"
       checked <- .sfa_diag_accuracy(fit, checkAccuracy, accuracyTol)
       if (!checked$passed) {
         .sfa_diag_failure(
@@ -963,15 +1224,24 @@ influence.sfacross <- function(
           accuracy = checked
         )
       }
+      stage <- "target"
       value <- .sfa_diag_target(aligned, a$modelData, target, statistic)
+      stage <- "distance"
+      distance <- sum((original - value)^2) / denominator
+      if (!is.finite(distance)) {
+        stop("The deletion distance is not finite.", call. = FALSE)
+      }
       list(
-        distance = sum((original - value)^2) / denominator,
+        distance = distance,
         coefficientChange = aligned$mlParam - a$mlParam,
         convergence = fit$convergenceDiagnostics,
         accuracy = checked,
         notes = attr(fit, "diagnosticRefit")
       )
     })
+    job$stage <- if (is.null(job$error)) "complete" else stage
+    job$refinement <- refinement
+    job
   }
   environment(worker) <- list2env(
     list(
@@ -980,8 +1250,10 @@ influence.sfacross <- function(
       statistic = statistic,
       control = control,
       reasons = reasons,
+      accuracy = accuracy,
       checkAccuracy = checkAccuracy,
       accuracyTol = accuracyTol,
+      refine = refine,
       original = original,
       denominator = denominator
     ),
@@ -1008,8 +1280,38 @@ influence.sfacross <- function(
     rowIndex = a$rowIndex[cases],
     row = ids[cases],
     success = is.finite(distance[cases]),
+    refined = vapply(
+      jobs,
+      function(z) isTRUE(z$refinement$recovered),
+      logical(1)
+    ),
+    refinementAttempts = vapply(
+      jobs,
+      function(z) {
+        length(z$refinement$attempts)
+      },
+      integer(1)
+    ),
+    stage = vapply(jobs, function(z) z$stage, ""),
     reason = vapply(jobs, function(z) z$error %||% "", "")
   )
+  if (!any(table$success)) {
+    warning(
+      paste0(
+        "No deletion distances were calculated. ",
+        if (length(reasons)) {
+          paste0(
+            "The reference fit failed its checks: ",
+            paste(reasons, collapse = " "),
+            " Use refitControl to refine the reference and deletion fits."
+          )
+        } else {
+          "Every requested deletion failed. Inspect the returned diagnostics."
+        }
+      ),
+      call. = FALSE
+    )
+  }
   structure(
     list(
       distance = distance,
@@ -1023,12 +1325,15 @@ influence.sfacross <- function(
       reference = a,
       accuracy = accuracy,
       reasons = reasons,
+      referenceValid = !length(reasons),
+      referenceRefinement = referenceRefinement,
       controls = list(
         seed = seed,
         parallel = parallel,
         progress = progress,
         checkAccuracy = checkAccuracy,
         accuracyTol = accuracyTol,
+        refine = refine,
         refitControl = refitControl
       )
     ),
@@ -1049,6 +1354,7 @@ cooks.distance.sfacross <- function(
   refitControl = list(),
   checkAccuracy = TRUE,
   accuracyTol = 1e-5,
+  refine = TRUE,
   ...
 ) {
   result <- influence.sfacross(
@@ -1062,6 +1368,7 @@ cooks.distance.sfacross <- function(
     refitControl,
     checkAccuracy,
     accuracyTol,
+    refine,
     ...
   )
   structure(
@@ -1072,11 +1379,63 @@ cooks.distance.sfacross <- function(
     statistic = result$statistic,
     jobs = result$jobs,
     accuracy = result$accuracy,
+    reasons = result$reasons,
+    referenceValid = result$referenceValid,
+    referenceDiagnostics = result$reference$convergenceDiagnostics,
+    referenceRefinement = result$referenceRefinement,
     class = c("sfaCook", "numeric")
   )
 }
 
 # Diagnostic printing ----------
+
+# Print refinement counts and grouped deletion failures ----------
+.sfa_influence_print_details <- function(diagnostics, reference = NULL) {
+  if (isTRUE(reference$attempted)) {
+    cat(
+      "Reference refinement:",
+      reference$status,
+      "after",
+      length(reference$attempts),
+      "attempt(s)\n"
+    )
+  }
+  attempted <- diagnostics$refinementAttempts > 0L
+  if (any(attempted)) {
+    cat(
+      "Deletion refinements:",
+      sum(diagnostics$refined),
+      "recovered of",
+      sum(attempted),
+      "attempted\n"
+    )
+  }
+  failed <- diagnostics[!diagnostics$success, , drop = FALSE]
+  if (!nrow(failed)) {
+    return(invisible(NULL))
+  }
+  reasons <- failed$reason
+  reasons[
+    is.na(reasons) | !nzchar(reasons)
+  ] <- "No failure reason was recorded."
+  counts <- sort(table(reasons), decreasing = TRUE)
+  cat("Failure reasons:\n")
+  for (reason in names(counts)) {
+    message <- paste0(as.integer(counts[[reason]]), " deletion(s): ", reason)
+    cat(
+      paste(
+        strwrap(
+          message,
+          width = max(40L, getOption("width") - 2L),
+          prefix = "  "
+        ),
+        collapse = "\n"
+      ),
+      "\n"
+    )
+  }
+  invisible(NULL)
+}
 
 #' @rdname lrtestSFA
 #' @param x A returned frontier diagnostic or influence result.
@@ -1088,10 +1447,14 @@ print.sfaDiagnostic <- function(x, ...) {
       x$calibration,
       chisq = "chi-squared",
       bootstrap = "restricted-null parametric bootstrap",
-      none = "not requested",
+      chibar = "chi-bar-square",
+      none = "not requested (statistic only)",
       x$calibration
     )
     cat("Calibration:", label, "\n")
+  }
+  if (identical(x$calibration, "chibar")) {
+    cat("Reference:", x$chiBarSquare$distribution, "\n")
   }
   if (!is.null(x$nesting)) {
     geometry <- switch(
@@ -1136,8 +1499,9 @@ print.sfaInfluence <- function(x, ...) {
     "\n"
   )
   if (length(x$reasons)) {
-    cat(paste(unique(x$reasons), collapse = "\n"), "\n")
+    cat("Reference fit did not pass its checks.\n")
   }
+  .sfa_influence_print_details(x$diagnostics, x$referenceRefinement)
   invisible(x)
 }
 
@@ -1148,5 +1512,9 @@ print.sfaCook <- function(x, ...) {
   print(values, ...)
   d <- attr(x, "diagnostics")
   cat("Successful deletions:", sum(d$success), "of", nrow(d), "\n")
+  if (identical(attr(x, "referenceValid"), FALSE)) {
+    cat("Reference fit did not pass its checks.\n")
+  }
+  .sfa_influence_print_details(d, attr(x, "referenceRefinement"))
   invisible(x)
 }

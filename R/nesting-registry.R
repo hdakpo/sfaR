@@ -755,51 +755,45 @@ nestingSFA <- function(
 }
 
 # Reselect a final quadrature before rejecting a numerical comparison ----------
-.sfa_nest_accuracy_refit <- function(fit, control, check, tolerance) {
+.sfa_nest_accuracy_refit <- function(fit, control, check, tolerance,
+  refine = TRUE, verify = NULL, scope = "Regular LR fit") {
+  refined <- .sfa_diag_refine(fit, refine, check = verify, scope = scope)
+  fit <- refined$fit
+  refinements <- list(initial = refined$history, afterGrid = list())
   accuracy <- .sfa_diag_accuracy(fit, check, tolerance)
   attempts <- list()
   if (accuracy$passed || !check) {
-    return(list(fit = fit, accuracy = accuracy, attempts = attempts))
+    return(list(fit = fit, accuracy = accuracy, attempts = attempts,
+      refinement = refinements))
   }
   for (j in seq_len(2L)) {
     rule <- fit$intRuleUsed
-    if (!rule %in% c("de", "gl", "gh", "gj")) {
-      break
-    }
+    if (!rule %in% c("de", "gl", "gh", "gj")) break
     retry <- control
     retry$intRule <- rule
     if (rule != "de") {
       key <- switch(rule, gl = "nGL", gh = "nGH", gj = "nGJ")
       retry$Nodes <- 2L * fit$intInfo[[key]]
     }
-    job <- .sfa_diag_capture(
-      if (rule == "de") {
-        .sfa_nest_refit_grid(fit, retry)
-      } else {
-        .sfa_diag_refit(fit, control = retry)
-      }
-    )
+    job <- .sfa_diag_capture(if (rule == "de") {
+      .sfa_nest_refit_grid(fit, retry)
+    } else .sfa_diag_refit(fit, control = retry))
     candidate <- job$value
-    attempts[[j]] <- list(
-      error = job$error,
+    attempts[[j]] <- list(error = job$error,
       failureDiagnostics = job$failureDiagnostics,
       convergence = candidate$convergenceDiagnostics,
-      notes = job[c("warnings", "messages", "output")]
-    )
-    if (is.null(candidate)) {
-      break
-    }
-    attr(candidate, "diagnosticRefit") <- job[c(
-      "warnings",
-      "messages",
-      "output"
-    )]
-    fit <- candidate
+      notes = job[c("warnings", "messages", "output")])
+    if (is.null(candidate)) break
+    attr(candidate, "diagnosticRefit") <- job[c("warnings", "messages", "output")]
+    refined <- .sfa_diag_refine(candidate, refine, check = verify, scope = scope)
+    fit <- refined$fit
+    refinements$afterGrid[[j]] <- refined$history
     accuracy <- .sfa_diag_accuracy(fit, check, tolerance)
     attempts[[j]]$accuracy <- accuracy
     if (accuracy$passed) break
   }
-  list(fit = fit, accuracy = accuracy, attempts = attempts)
+  list(fit = fit, accuracy = accuracy, attempts = attempts,
+    refinement = refinements)
 }
 
 # Generate displaced starts around singular null embeddings ----------
@@ -886,47 +880,6 @@ nestingSFA <- function(
   starts[!duplicate]
 }
 
-# Retry an optimizer at a verified stationary point ----------
-.sfa_nest_restart <- function(fit, control) {
-  d <- fit$convergenceDiagnostics
-  if (
-    isTRUE(d$backend_success) ||
-      !isTRUE(d$kkt1) ||
-      !isTRUE(d$kkt2) ||
-      !isTRUE(d$information_valid) ||
-      !isTRUE(d$feasible)
-  ) {
-    return(fit)
-  }
-  first <- list(convergence = d, notes = attr(fit, "diagnosticRefit"))
-  retry <- control
-  retry <- .sfa_control_args(retry)
-  retry$control$tol <- max(
-    retry$control$tol %||%
-      fit$refitSpec$args$control$tol %||%
-      1e-10,
-    1e-10
-  )
-  job <- .sfa_diag_capture(.sfa_diag_refit(fit, control = retry))
-  if (
-    !is.null(job$value) &&
-      isTRUE(job$value$convergenceDiagnostics$backend_success) &&
-      !length(.sfa_diag_reasons(job$value))
-  ) {
-    fit <- job$value
-  }
-  attr(fit, "stationaryRestart") <- list(
-    first = first,
-    retryControl = retry,
-    retry = list(
-      error = job$error,
-      convergence = job$value$convergenceDiagnostics,
-      notes = attr(job$value, "diagnosticRefit")
-    )
-  )
-  fit
-}
-
 # Check constrained bootstrap optima ----------
 .sfa_nest_boot_reasons <- function(fit) {
   reasons <- .sfa_diag_reasons(fit, interior = FALSE)
@@ -947,80 +900,74 @@ nestingSFA <- function(
 }
 
 # Fit the larger model from its fitted and exact embedded null starts ----------
-.sfa_nest_fit_full <- function(
-  a,
-  b,
-  record,
-  data,
-  control,
-  existing = FALSE,
-  tolerance = 1e-5
-) {
-  regular <- record$nullGeometry == "regular"
-  if (
-    existing &&
-      regular &&
-      b$mlLoglik >= a$mlLoglik - tolerance &&
-      is.null(attr(b, "diagnosticOriginalStart"))
-  ) {
-    return(list(
-      fit = b,
-      attempts = list(),
-      reasons = .sfa_nest_full_reasons(b, record)
-    ))
+.sfa_nest_fit_full <- function(a, b, record, data, control,
+  existing = FALSE, tolerance = 1e-5, refine = TRUE) {
+  verify <- function(f) .sfa_nest_full_reasons(f, record)
+  polish <- function(f) .sfa_diag_refine(f, refine, check = verify,
+    scope = paste("Registered LR alternative:", record$nullGeometry))
+  prior <- NULL
+  if (existing && record$nullGeometry == "regular" &&
+    b$mlLoglik >= a$mlLoglik - tolerance &&
+    is.null(attr(b, "diagnosticOriginalStart"))) {
+    prior <- polish(b)
+    if (!refine || !length(verify(prior$fit))) {
+      attempts <- if (prior$history$attempted) {
+        list(existing = list(initialLogLik = b$mlLoglik,
+          logLik = prior$fit$mlLoglik, refinement = prior$history))
+      } else list()
+      reasons <- verify(prior$fit)
+      values <- c(b$mlLoglik, vapply(prior$history$attempts,
+        function(z) z$logLik %||% NA_real_, numeric(1)))
+      if (any(values > prior$fit$mlLoglik + tolerance, na.rm = TRUE)) {
+        reasons <- c(reasons, "A higher alternative criterion remains unverified.")
+      }
+      return(list(fit = prior$fit, attempts = attempts, reasons = reasons,
+        refinement = prior$history, selectedStart = "existing"))
+    }
   }
   starts <- .sfa_nest_starts(a, b, record)
-  fits <- list()
-  attempts <- list()
+  fits <- histories <- attempts <- list()
   if (existing) {
-    fits$existing <- b
-    attempts$existing <- list(
-      logLik = b$mlLoglik,
-      convergence = b$convergenceDiagnostics,
-      notes = "Supplied larger fit"
-    )
+    r <- prior %||% polish(b)
+    fits$existing <- r$fit
+    histories$existing <- r$history
+    attempts$existing <- list(initialLogLik = b$mlLoglik,
+      logLik = r$fit$mlLoglik, convergence = r$fit$convergenceDiagnostics,
+      refinement = r$history, notes = "Supplied larger fit")
   }
   for (name in names(starts)) {
-    job <- .sfa_diag_capture(.sfa_diag_refit(
-      b,
-      data,
-      control,
-      changes = list(start = starts[[name]])
-    ))
-    fit <- if (!is.null(job$value)) .sfa_portable(job$value) else NULL
-    attempts[[name]] <- list(
-      start = starts[[name]],
-      error = job$error,
+    job <- .sfa_diag_capture(.sfa_diag_refit(b, data, control,
+      changes = list(start = starts[[name]])))
+    initial <- job$value
+    refined <- if (!is.null(initial)) polish(initial) else NULL
+    fit <- if (!is.null(refined)) .sfa_portable(refined$fit) else NULL
+    attempts[[name]] <- list(start = starts[[name]], error = job$error,
       failureDiagnostics = job$failureDiagnostics,
-      logLik = fit$mlLoglik,
+      initialLogLik = initial$mlLoglik, logLik = fit$mlLoglik,
       convergence = fit$convergenceDiagnostics,
-      notes = attr(fit, "diagnosticRefit")
-    )
-    if (!is.null(fit)) fits[[name]] <- fit
+      refinement = refined$history, notes = attr(fit, "diagnosticRefit"))
+    if (!is.null(fit)) {
+      fits[[name]] <- fit
+      histories[[name]] <- refined$history
+    }
   }
   if (!length(fits)) {
     .sfa_diag_failure("Every larger-model start failed.", attempts = attempts)
   }
   values <- vapply(fits, function(z) z$mlLoglik, numeric(1))
-  eligible <- vapply(
-    fits,
-    function(z) {
-      !length(.sfa_nest_full_reasons(z, record))
-    },
-    logical(1)
-  )
+  eligible <- vapply(fits, function(z) !length(verify(z)), logical(1))
   best <- .sfa_best_start(values, eligible)
   fit <- fits[[best]]
-  reasons <- .sfa_nest_full_reasons(fit, record)
-  if (any(values > fit$mlLoglik + tolerance, na.rm = TRUE)) {
+  reasons <- verify(fit)
+  seen <- unlist(lapply(attempts, function(z) {
+    c(z$initialLogLik, z$logLik, vapply(z$refinement$attempts,
+      function(a) a$logLik %||% NA_real_, numeric(1)))
+  }))
+  if (any(c(values, seen) > fit$mlLoglik + tolerance, na.rm = TRUE)) {
     reasons <- c(reasons, "A higher alternative criterion remains unverified.")
   }
-  list(
-    fit = fit,
-    attempts = attempts,
-    reasons = reasons,
-    selectedStart = names(fits)[best]
-  )
+  list(fit = fit, attempts = attempts, reasons = reasons,
+    refinement = histories[[best]], selectedStart = names(fits)[best])
 }
 
 # Check the noise domain for singular endpoint densities ----------
@@ -1112,7 +1059,8 @@ nestingSFA <- function(
   control,
   checkAccuracy,
   accuracyTol,
-  minSuccess
+  minSuccess,
+  refine = TRUE
 ) {
   autoCalibration <- identical(calibration, "auto")
   initial <- .sfa_nest_check(a, b, likelihood = FALSE, tolerance = accuracyTol)
@@ -1160,7 +1108,8 @@ nestingSFA <- function(
       fits = list(restricted = a, alternative = b)
     ))
   }
-  first <- .sfa_nest_accuracy_refit(a, control, checkAccuracy, accuracyTol)
+  first <- .sfa_nest_accuracy_refit(a, control, checkAccuracy, accuracyTol,
+    refine = refine)
   a <- .sfa_portable(first$fit)
   prepared <- .sfa_nest_prepare_pair(a, b, control, accuracyTol)
   a <- .sfa_portable(prepared$a)
@@ -1192,13 +1141,17 @@ nestingSFA <- function(
     b$modelData,
     control,
     existing = TRUE,
-    tolerance = accuracyTol
+    tolerance = accuracyTol,
+    refine = refine
   )
   second <- .sfa_nest_accuracy_refit(
     search$fit,
     control,
     checkAccuracy,
-    accuracyTol
+    accuracyTol,
+    refine = refine,
+    verify = function(f) .sfa_nest_full_reasons(f, record),
+    scope = paste("Registered LR alternative:", record$nullGeometry)
   )
   b <- .sfa_portable(second$fit)
   # Recompute the map and density check using the selected fitted rule.
@@ -1247,12 +1200,13 @@ nestingSFA <- function(
       .sfa_diag_capture({
         data <- .sfa_parametric_data(a)
         restricted <- .sfa_diag_refit(a, data, control)
-        restricted <- .sfa_nest_restart(restricted, control)
         first <- .sfa_nest_accuracy_refit(
           restricted,
           control,
           checkAccuracy,
-          accuracyTol
+          accuracyTol,
+          refine = refine, verify = .sfa_nest_boot_reasons,
+          scope = "Restricted bootstrap LR fit"
         )
         restricted <- first$fit
         why <- .sfa_nest_boot_reasons(restricted)
@@ -1279,13 +1233,17 @@ nestingSFA <- function(
           embedding,
           data,
           control,
-          tolerance = accuracyTol
+          tolerance = accuracyTol,
+          refine = refine
         )
         second <- .sfa_nest_accuracy_refit(
           search$fit,
           control,
           checkAccuracy,
-          accuracyTol
+          accuracyTol,
+          refine = refine,
+          verify = function(f) .sfa_nest_full_reasons(f, embedding),
+          scope = paste("Bootstrap LR alternative:", embedding$nullGeometry)
         )
         full <- second$fit
         embedding <- .sfa_nest_check(restricted, full, tolerance = accuracyTol)
@@ -1330,7 +1288,9 @@ nestingSFA <- function(
             restricted = first$attempts,
             full = second$attempts
           ),
-          stationaryRestart = attr(restricted, "stationaryRestart")
+          refinement = list(restricted = first$refinement,
+            alternative = list(search = search$refinement,
+              accuracy = second$refinement))
         )
       })
     }
@@ -1341,7 +1301,8 @@ nestingSFA <- function(
         record = record,
         control = control,
         accuracyTol = accuracyTol,
-        checkAccuracy = checkAccuracy
+        checkAccuracy = checkAccuracy,
+        refine = refine
       ),
       parent = asNamespace("sfaR")
     )
@@ -1367,6 +1328,10 @@ nestingSFA <- function(
     },
     reasons,
     calibration = calibration,
+    refine = refine,
+    refinement = list(restricted = first$refinement,
+      alternative = list(search = search$refinement,
+        accuracy = second$refinement)),
     bootstrap = boot,
     accuracy = accuracy,
     nesting = record,

@@ -205,6 +205,294 @@
   object
 }
 
+# Refine a diagnostic fit on its recorded integration grid ----------
+.sfa_diag_refine <- function(fit, enabled = TRUE, check = NULL,
+  scope = "Regular interior fit") {
+  d <- fit$convergenceDiagnostics
+  checks <- c(
+    "backend_success",
+    "kkt1",
+    "kkt2",
+    "feasible",
+    "information_valid"
+  )
+  needed <- !all(vapply(checks, function(n) isTRUE(d[[n]]), logical(1)))
+  if (!is.null(check)) needed <- length(check(fit)) > 0L
+  verify <- check %||% .sfa_diag_reasons
+  history <- list(
+    enabled = enabled,
+    needed = needed,
+    attempted = FALSE,
+    recovered = FALSE,
+    status = "not_needed",
+    maxAttempts = 2L,
+    selectedAttempt = 0L,
+    initialLogLik = fit$mlLoglik,
+    initialConvergence = d,
+    control = NULL,
+    attempts = list(),
+    reason = NULL
+  )
+  history$verification <- scope
+  finish <- function() list(fit = fit, history = history)
+  if (!needed) {
+    return(finish())
+  }
+  if (!enabled) {
+    history$status <- "disabled"
+    return(finish())
+  }
+  if (
+    is.null(d$gradient_tolerance) ||
+      is.null(d$kkt2_tolerance) ||
+      length(d$lower) != fit$nParm ||
+      length(d$upper) != fit$nParm
+  ) {
+    history$status <- "unavailable"
+    history$reason <- "Recorded tolerances or parameter bounds are missing."
+    return(finish())
+  }
+  if (.sfa_order_inference_failed(fit)) {
+    history$status <- "unavailable"
+    history$reason <- "The fitted integration accuracy check did not pass."
+    return(finish())
+  }
+  args <- .sfa_refit_spec(fit)$args
+  saved <- args$control %||% fit$control %||% list()
+  last <- if (length(fit$optimSequence)) {
+    utils::tail(fit$optimSequence, 1L)[[1L]]
+  } else {
+    list()
+  }
+  if (
+    is.null(saved$tol) &&
+      is.null(last$control$tol) &&
+      is.null(last$control$reltol) &&
+      is.null(last$control$rel.tol)
+  ) {
+    history$status <- "unavailable"
+    history$reason <- "The objective tolerance was not recorded."
+    return(finish())
+  }
+  options <- .sfa_control_resolve(saved)
+  options$tol <- last$control$tol %||%
+    last$control$reltol %||%
+    last$control$rel.tol %||%
+    options$tol
+  options["parscale"] <- list(
+    last[["parscale", exact = TRUE]] %||%
+      options[["parscale", exact = TRUE]]
+  )
+  options$parscale_method <- last$parscale_method %||% options$parscale_method
+  options$gradtol <- d$gradient_tolerance
+  options$kkt2tol <- d$kkt2_tolerance
+  options$seed <- args$seed %||% 12345L
+  options$printInfo <- options$warn_nonconvergence <- FALSE
+  bounded <- any(is.finite(c(d$lower, d$upper)))
+  method <- if (bounded) "nlminb" else "nr"
+  stage <- list(method = method, iterlim = 200L)
+  if (bounded) {
+    stage$control <- list(lower = d$lower, upper = d$upper)
+  }
+  sequence <- .sfa_stage_sequence(
+    method,
+    200L,
+    list(stage),
+    options[["parscale", exact = TRUE]],
+    options$parscale_method,
+    fit$nParm
+  )
+  history$control <- list(
+    tol = options$tol,
+    gradtol = options$gradtol,
+    kkt2tol = options$kkt2tol,
+    lower = d$lower,
+    upper = d$upper,
+    method = method,
+    iterlim = 200L,
+    intRule = fit$intRuleUsed
+  )
+  built <- .sfa_diag_capture(.sfa_prediction_backend(fit))
+  if (!is.null(built$error)) {
+    history$status <- "unavailable"
+    history$reason <- built$error
+    return(finish())
+  }
+  backend <- built$value
+  on.exit(.sfa_order_free(backend), add = TRUE)
+  start <- fit$mlParam
+  path <- list()
+  history$attempted <- TRUE
+  for (i in seq_len(history$maxAttempts)) {
+    initial <- start
+    job <- .sfa_diag_capture(.sfa_run_stages(
+      backend,
+      initial,
+      sequence,
+      options
+    ))
+    result <- job$value
+    why <- job$error
+    usable <- accepted <- FALSE
+    checked <- fit
+    if (!is.null(result)) {
+      checked$mlParam <- result$mlParam
+      checked$mlLoglik <- result$loglik
+      checked$convergenceDiagnostics <- result$mleObj$convergenceDiagnostics
+      same <- .sfa_capture_job(.sfa_diag_same_bounds(fit, checked))
+      consistent <- identical(
+        checked$convergenceDiagnostics$gradient_tolerance,
+        options$gradtol
+      ) &&
+        identical(
+          checked$convergenceDiagnostics$kkt2_tolerance,
+          options$kkt2tol
+        )
+      usable <- is.null(same$error) &&
+        consistent &&
+        all(is.finite(result$mlParam)) &&
+        is.finite(result$loglik) &&
+        isTRUE(checked$convergenceDiagnostics$feasible) &&
+        result$loglik >=
+          history$initialLogLik -
+            options$tol * max(1, abs(history$initialLogLik))
+      why <- if (!is.null(same$error)) {
+        same$error
+      } else if (!consistent) {
+        "The refinement did not preserve the recorded tolerances."
+      } else if (!usable) {
+        "The refinement is nonfinite, infeasible or lowers the criterion."
+      } else {
+        paste(verify(checked), collapse = " ")
+      }
+      accepted <- usable && !length(verify(checked))
+    }
+    history$attempts[[i]] <- list(
+      method = method,
+      start = initial,
+      parameters = result$mlParam,
+      logLik = result$loglik,
+      convergence = result$mleObj$convergenceDiagnostics,
+      accepted = accepted,
+      usableStart = usable,
+      reason = why %||% "",
+      error = job$error,
+      warnings = job$warnings,
+      messages = job$messages,
+      output = job$output
+    )
+    if (usable) {
+      start <- stats::setNames(as.numeric(result$mlParam), names(fit$mlParam))
+      path <- c(path, result$optim_stages)
+    }
+    if (is.null(result)) {
+      break
+    }
+    if (usable && !accepted && method == "nr" && i < history$maxAttempts) {
+      correction <- .sfa_capture_job({
+        information <- -(result$hessian + t(result$hessian)) / 2
+        R <- chol(information)
+        step <- backsolve(R, forwardsolve(t(R), result$gradient))
+        score <- max(abs(result$gradient))
+        chosen <- list(used = FALSE)
+        evaluations <- list()
+        for (fraction in 2^-(0:7)) {
+          p <- start + fraction * step
+          trial <- tryCatch(
+            list(
+              value = as.numeric(backend$ad$value_tot(p)),
+              gradient = as.numeric(backend$ad$grad_tot(p))
+            ),
+            error = function(e) list(error = conditionMessage(e))
+          )
+          evaluations[[length(evaluations) + 1L]] <- list(
+            fraction = fraction,
+            error = trial$error,
+            logLik = trial$value,
+            gradientMaximum = if (!is.null(trial$gradient)) {
+              max(abs(trial$gradient))
+            } else {
+              NA_real_
+            }
+          )
+          if (!is.null(trial$error)) {
+            next
+          }
+          value <- trial$value
+          gradient <- trial$gradient
+          if (
+            is.finite(value) &&
+              all(is.finite(gradient)) &&
+              value >=
+                history$initialLogLik -
+                  options$tol * max(1, abs(history$initialLogLik)) &&
+              max(abs(gradient)) < score
+          ) {
+            chosen <- list(
+              used = TRUE,
+              fraction = fraction,
+              parameters = p,
+              logLik = value,
+              gradientMaximum = max(abs(gradient))
+            )
+            break
+          }
+        }
+        chosen$evaluations <- evaluations
+        chosen
+      })
+      history$attempts[[i]]$scoreCorrection <- list(
+        value = correction$value,
+        error = correction$error,
+        warnings = correction$warnings
+      )
+      if (isTRUE(correction$value$used)) {
+        start <- correction$value$parameters
+      }
+    }
+    if (!accepted) {
+      next
+    }
+    fit$mlParam <- start
+    fit$mlLoglik <- result$loglik
+    fit$gradient <- result$gradient
+    fit$gradientNorm <- sqrt(sum(result$gradient^2))
+    fit$gradL_OBS <- result$mleObj$gradL_OBS
+    fit$hessianAD <- result$hessian
+    H <- if (identical(fit$hessianType, "Analytic Hessian")) {
+      result$hessian
+    } else {
+      -crossprod(fit$gradL_OBS)
+    }
+    fit$invHessian <- tryCatch({
+      if (all(is.finite(H))) invHess_fun(H) else
+        matrix(NA_real_, fit$nParm, fit$nParm)
+    }, error = function(e) matrix(NA_real_, fit$nParm, fit$nParm))
+    dimnames(fit$invHessian) <- list(names(start), names(start))
+    fit$convergenceDiagnostics <- result$mleObj$convergenceDiagnostics
+    fit$optim_stages <- c(fit$optim_stages, path)
+    for (j in seq_along(fit$optim_stages)) {
+      fit$optim_stages[[j]]$stage <- j
+    }
+    fit$optimSequence <- c(fit$optimSequence, rep(sequence, length(path)))
+    fit$optType <- paste(toupper(method), "max.")
+    fit$optStatus <- result$mleObj$message %||% ""
+    fit$nIter <- result$mleObj$iterations %||% result$mleObj$ni %||% NA_integer_
+    X <- .sfa_diag_matrices(fit)$Xvar
+    fit$dataTable$mlFitted <- drop(X %*% start[seq_len(fit$nXvar)])
+    fit$dataTable$mlResiduals <- .sfa_model_response(fit, fit$modelData) -
+      fit$dataTable$mlFitted
+    fit$dataTable$logL_OBS <- result$mleObj$logL_OBS
+    fit <- .sfa_portable(fit)
+    history$selectedAttempt <- i
+    history$recovered <- TRUE
+    history$status <- "recovered"
+    return(finish())
+  }
+  history$status <- "failed"
+  finish()
+}
+
 # Collect reasons that preclude regular interior inference ----------
 .sfa_diag_reasons <- function(object, interior = TRUE) {
   d <- object$convergenceDiagnostics
@@ -424,8 +712,65 @@
   )
 }
 
+# Identify supported constant-scale chi-bar-square references ----------
+.sfa_diag_chibar <- function(object) {
+  reasons <- character()
+  orders <- c(hnormal = 3L, exponential = 3L, rayleigh = 3L,
+    genexponential = 3L, lindley = 3L, uniform = 4L,
+    wexponential = 3L, tslaplace = 3L)
+  order <- unname(orders[object$udist])
+  if (length(order) != 1L || is.na(order) || isTRUE(object$scaling)) {
+    reasons <- paste0(
+      "The analytic reference is not registered for this ",
+      "inefficiency specification."
+    )
+  }
+  m <- .sfa_diag_matrices(object)
+  constant <- function(M) {
+    ncol(M) == 1L && all(is.finite(M)) &&
+      M[1L, 1L] != 0 && all(M[, 1L] == M[1L, 1L])
+  }
+  if (!constant(m$uHvar) || !constant(m$vHvar)) {
+    reasons <- c(reasons,
+      "The registered reference requires constant inefficiency and noise scales.")
+  }
+  X <- m$Xvar
+  residual <- qr.resid(qr(X), rep(1, nrow(X)))
+  if (max(abs(residual)) > 64 * .Machine$double.eps * max(dim(X))) {
+    reasons <- c(reasons,
+      "The registered reference requires a free frontier intercept direction.")
+  }
+  d <- object$convergenceDiagnostics
+  if (length(d$lower) != object$nParm || length(d$upper) != object$nParm ||
+    anyNA(d$lower) || anyNA(d$upper) ||
+    any(d$lower != -Inf) || any(d$upper != Inf)) {
+    reasons <- c(reasons,
+      "The registered reference requires unbounded optimizer coordinates.")
+  }
+  if (length(reasons)) {
+    return(list(supported = FALSE, id = NULL, df = NULL, weights = NULL,
+      distribution = NULL, criticalValues = NULL, localOrder = NULL,
+      departure = NULL, reasons = unique(reasons)))
+  }
+  list(supported = TRUE,
+    id = paste0(object$udist, "_gaussian_constant_scales"),
+    localOrder = order,
+    departure = if (order == 4L) "negative_kurtosis" else
+      "oriented_skewness",
+    df = c(0L, 1L), weights = stats::setNames(c(.5, .5), c("0", "1")),
+    distribution = "0.5 chi-square(0) + 0.5 chi-square(1)",
+    criticalValues = stats::setNames(stats::qchisq(c(.8, .9, .98), 1L),
+      c("10%", "5%", "1%")), reasons = unique(reasons))
+}
+
+# Include the atom at zero in the supported mixture tail ----------
+.sfa_diag_chibar_tail <- function(statistic) {
+  if (statistic <= 0) 1 else
+    .5 * stats::pchisq(statistic, df = 1L, lower.tail = FALSE)
+}
+
 # Fit the Gaussian null with the original noise equation ----------
-.sfa_diag_gaussian <- function(object, y = NULL) {
+.sfa_diag_gaussian <- function(object, y = NULL, refine = TRUE) {
   m <- .sfa_diag_matrices(object)
   X <- m$Xvar
   V <- m$vHvar
@@ -495,25 +840,69 @@
     p <- fit$par
     convergence <- fit$convergence
   }
-  score <- fn(p, TRUE)
-  projected <- score
-  slack <- 1e-7 * pmax(1, abs(p))
-  activeLower <- is.finite(lower) & p - lower <= slack
-  activeUpper <- is.finite(upper) & upper - p <= slack
-  projected[activeLower & score > 0] <- 0
-  projected[activeUpper & score < 0] <- 0
+  evaluate <- function(p, code) {
+    score <- fn(p, TRUE)
+    projected <- score
+    slack <- 1e-7 * pmax(1, abs(p))
+    activeLower <- is.finite(lower) & p - lower <= slack
+    activeUpper <- is.finite(upper) & upper - p <= slack
+    projected[activeLower & score > 0] <- 0
+    projected[activeUpper & score < 0] <- 0
+    list(success = code == 0L && all(is.finite(projected)) &&
+      max(abs(projected)) < 1e-4 && all(p >= lower & p <= upper),
+      gradient = score, projectedGradient = projected, code = code)
+  }
+  initial <- evaluate(p, convergence)
+  refinement <- list(enabled = refine, needed = !initial$success,
+    attempted = FALSE, recovered = FALSE, selectedAttempt = 0L,
+    status = if (initial$success) "not_needed" else if (!refine) "disabled" else
+      "failed", initialConvergence = initial, initialLogLik = -fn(p),
+    control = list(tol = 1e-12, gradtol = 1e-4, lower = lower, upper = upper,
+      method = "nlminb", iterlim = 200L), maxAttempts = 2L, attempts = list())
+  if (!initial$success && refine) {
+    nextStart <- p
+    for (i in seq_len(2L)) {
+      refinement$attempted <- TRUE
+      job <- .sfa_capture_job(stats::nlminb(nextStart, fn,
+        function(p) fn(p, TRUE), lower = lower, upper = upper,
+        control = list(iter.max = 200L, eval.max = 400L, rel.tol = 1e-12)))
+      candidate <- job$value
+      checked <- if (!is.null(candidate)) {
+        evaluate(candidate$par, candidate$convergence)
+      } else NULL
+      value <- if (!is.null(candidate)) -fn(candidate$par) else NA_real_
+      usable <- is.finite(value) &&
+        value >= refinement$initialLogLik -
+          1e-12 * max(1, abs(refinement$initialLogLik)) &&
+        all(candidate$par >= lower & candidate$par <= upper)
+      accepted <- usable && isTRUE(checked$success)
+      refinement$attempts[[i]] <- list(start = nextStart,
+        parameters = candidate$par, logLik = value, convergence = checked,
+        accepted = accepted, error = job$error,
+        warnings = job$warnings, messages = job$messages, output = job$output)
+      if (is.null(candidate)) break
+      if (accepted) {
+        p <- candidate$par
+        convergence <- candidate$convergence
+        refinement$recovered <- TRUE
+        refinement$selectedAttempt <- i
+        refinement$status <- "recovered"
+        break
+      }
+      if (usable) nextStart <- candidate$par
+    }
+  }
+  checked <- evaluate(p, convergence)
   list(
     coefficients = p,
     logLik = -fn(p),
     nParameters = length(p),
     mean = drop(X %*% p[seq_len(nx)]),
     sd = exp(drop(V %*% p[nx + seq_len(ncol(V))]) / 2),
-    success = convergence == 0L &&
-      all(is.finite(projected)) &&
-      max(abs(projected)) < 1e-4 &&
-      all(p >= lower & p <= upper),
-    gradient = score,
-    projectedGradient = projected,
+    success = checked$success,
+    gradient = checked$gradient,
+    projectedGradient = checked$projectedGradient,
+    refinement = refinement,
     lower = lower,
     upper = upper,
     method = if (bounded) {
@@ -568,46 +957,23 @@
   ordinary || near
 }
 
-# Polish a weak Gaussian-boundary refit before declaring failure ----------
-.sfa_diag_zero_fit <- function(object, data, control, tolerance) {
+# Refine a Gaussian-boundary comparison without changing tolerances ----------
+.sfa_diag_zero_fit <- function(object, data, control, tolerance, refine = TRUE) {
   fit <- .sfa_diag_refit(object, data, control)
-  null <- .sfa_diag_gaussian(fit, data$.sfa_boot_response)
-  attempts <- list(list(
-    convergence = fit$convergenceDiagnostics,
-    logLik = fit$mlLoglik,
-    notes = attr(fit, "diagnosticRefit")
-  ))
-  if (!.sfa_diag_boundary_ok(fit, null, tolerance)) {
-    polish <- control
-    bounds <- fit$convergenceDiagnostics
-    bounded <- any(is.finite(c(bounds$lower, bounds$upper)))
-    polish$optimSequence <- if (bounded) {
-      list(list(
-        method = "nlminb",
-        iterlim = 200L,
-        control = list(lower = bounds$lower, upper = bounds$upper)
-      ))
-    } else {
-      list(list(method = "nr", iterlim = 200L))
-    }
-    polish$tol <- min(control$tol %||% 1e-10, 1e-12)
-    job <- .sfa_capture_job(.sfa_diag_refit(fit, data, polish))
-    candidate <- job$value
-    attempts[[2L]] <- list(
-      error = job$error,
-      convergence = candidate$convergenceDiagnostics,
-      logLik = candidate$mlLoglik,
-      notes = attr(candidate, "diagnosticRefit")
-    )
-    if (
-      !is.null(candidate) &&
-        (.sfa_diag_boundary_ok(candidate, null, tolerance) ||
-          candidate$mlLoglik > fit$mlLoglik)
-    ) {
-      fit <- candidate
-    }
-  }
-  list(fit = fit, null = null, attempts = attempts)
+  null <- .sfa_diag_gaussian(fit, data$.sfa_boot_response, refine = refine)
+  first <- list(convergence = fit$convergenceDiagnostics,
+    logLik = fit$mlLoglik, notes = attr(fit, "diagnosticRefit"))
+  result <- .sfa_diag_refine(fit, refine, check = function(f) {
+    if (.sfa_diag_boundary_ok(f, null, tolerance)) character() else
+      "The frontier did not pass the Gaussian-boundary checks."
+  }, scope = "Gaussian-boundary bootstrap LR")
+  seen <- c(fit$mlLoglik, vapply(result$history$attempts,
+    function(a) a$logLik %||% NA_real_, numeric(1)))
+  list(fit = result$fit, null = null,
+    attempts = c(list(first), result$history$attempts),
+    higherUnverified = any(seen > result$fit$mlLoglik + tolerance, na.rm = TRUE),
+    refinement = list(restricted = null$refinement,
+      alternative = result$history))
 }
 
 # Build stable RESET additions from the fitted structural frontier ----------
