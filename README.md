@@ -9,72 +9,43 @@
 [![R-CMD-check](https://github.com/hdakpo/sfaR/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/hdakpo/sfaR/actions/workflows/R-CMD-check.yaml)
 [![CRAN
 status](https://www.r-pkg.org/badges/version/sfaR)](https://CRAN.R-project.org/package=sfaR)
-[![](https://img.shields.io/badge/devel%20version-1.0.0-darkred.svg)](https://github.com/hdakpo/sfaR)
+[![](https://img.shields.io/badge/devel%20version-2.0.0-darkred.svg)](https://github.com/hdakpo/sfaR)
 [![](https://img.shields.io/badge/license-GPL-blue)](https://github.com/hdakpo/sfaR)
 [![Downloads](https://cranlogs.r-pkg.org/badges/sfaR)](https://CRAN.R-project.org/package=sfaR)
 [![](https://img.shields.io/github/languages/code-size/hdakpo/sfaR.svg)](https://github.com/hdakpo/sfaR)
 <!-- badges: end -->
 
-*sfaR* provides a set of tools (maximum likelihood and maximum simulated
-likelihood) for various specifications of stochastic frontier analysis.
+*sfaR* estimates stochastic frontiers for cross-sectional data and pooled observations.
+Likelihoods are evaluated analytically, by quadrature or by simulation, depending on the model and inefficiency distribution.
+Pooled observations are treated as independent;
+these interfaces do not specify panel effects.
 
-Three categories of models are available in *sfaR*:
+## Models
 
-1.  **Classic Stochastic Frontier Model**
+| Function | Model |
+|---|---|
+| `sfacross()` | A single stochastic frontier with nineteen inefficiency distributions. |
+| `sfalcmcross()` | Two to ten latent classes, with class-specific distributions and equations. |
+| `sfazisfcross()`, `sfamisfcross()`, `sfacnsfcross()`, `sfagzisfcross()` | Structured mixtures with shared coefficients or an exact-zero inefficiency component. |
+| `sfanlccross()` | One to ten technologies, each with continuous and exact-zero inefficiency branches. |
+| `sfaselectioncross()` | Sample selection or switching between two observed frontier regimes. |
+| `sfaendocross()` | Continuous endogenous regressors, estimated by joint ML or a two-step method. |
+| `sfametacross()` | Known-group metafrontiers using the Battese, Huang or Amsler approach. |
 
-This model allows the estimation of the frontier for a cross-sectional
-or pooled data. Basically we have
+The single-frontier model is
 
-$$y_i = \mathbf{x_i'}\boldsymbol{\beta} + v_i - Su_i$$
+$$Y_i = \mathbf{x}_i'\boldsymbol{\beta} + V_i - S U_i,$$
 
-where $S = 1$ for production function and $S = -1$ for cost function.
-$v$ follows a normal distribution $\mathcal{N}(0, \sigma_v^2)$. For $u$
-ten different distributions are available. These distributions include:
+where `S = 1` denotes a production or profit frontier and `S = -1` a cost frontier.
+The noise is normal, while the nonnegative inefficiency can follow any of nineteen distributions:
+half-normal, truncated-normal, folded-normal, exponential, Rayleigh, uniform, gamma, lognormal, Weibull, generalized exponential, truncated skewed Laplace, weighted exponential, Lindley, Nakagami, inverse Gaussian, Birnbaum-Saunders, generalized gamma, beta-exponential or GB2.
+Location and scale equations are available where the distribution permits them.
+Truncated-normal models also support the scaling property.
 
-- Half-Normal
-- Truncated Normal
-- Exponential
-- Rayleigh
-- Gamma
-- Generalized Exponential
-- Lognormal
-- Truncated Skewed Laplace
-- Uniform
-- Weibull
-
-In the case of the Gamma, lognormal and Weibull distributions, maximum
-simulated likelihood is used with the possibility of four possibilities
-to construct the draws: Halton, Generalized Halton, Sobol and uniform.
-
-Heteroscedasticity in both error terms can be implemented, in addition
-to heterogeneity in the truncated mean parameter in the case of the
-truncated normal and lognormal distributions. In addition, in the case
-of the truncated normal distribution, the scaling property can be
-estimated. The main function for this class of model is `sfacross`.
-
-2.  **Latent Class Stochastic Frontier Model**
-
-This model accounts for technological heterogeneity by splitting the
-observations into a maximum number of five classes. The classification
-operates based on a logit functional form that can be specified using
-some covariates (namely, the separating variables allowing the
-separation of observations in several classes). Only the half normal
-distribution is available for the one-sided error term.
-Heteroscedasticity in both error terms is possible. The choice of the
-number of classes can be guided by several information criteria
-(i.e. AIC, BIC or HQIC). The main function for this class of model is
-`sfalcmcross`.
-
-3.  **Sample Selection Correction Stochastic Frontier Model**
-
-This model solves the selection bias due to the correlation between the
-two-sided errors terms in both the selection and the frontier equations,
-in the case of cross-sectional or pooled data. The main function for
-this class of model is `sfaselectioncross`.
-
-An important features of *sfaR* is to provide eleven different
-optimization algorithms. For complex problem, several algorithms can be
-combined especially non-gradient based in a first step.
+Use `summary()` for estimates and diagnostics, `efficiencies()` for conditional inefficiency and efficiency, and `marginal()` or `partialEffects()` for covariate effects.
+`bootstrapSFA()` and `confint()` provide sampling uncertainty for supported models and targets.
+`sfacrossMany()` compares several inefficiency distributions on a common sample.
+See each function's help for integration defaults, inference restrictions and examples.
 
 ## Installation
 
@@ -99,18 +70,16 @@ features of *sfaR*.
 
 ``` r
 library(sfaR)
-#> * Please cite the 'sfaR' package as:
-#>   Dakpo KH., Desjeux Y., Henningsen A., and Latruffe L. (2023). sfaR: Stochastic Frontier Analysis Routines. R package version 1.0.0.
-#> 
-#> See also: citation("sfaR")
-#> 
-#> * For any questions, suggestions, or comments on the 'sfaR' package, please make use of Tracker facilities at:
-#>   https://github.com/hdakpo/sfaR/issues
-## basic examples code
+# > * Please cite the 'sfaR' package as: >   Dakpo KH., Desjeux Y., Henningsen A., and Latruffe L. (2023).
+# sfaR: Stochastic Frontier Analysis Routines.
+# R package version 1.0.0.
+# > 
+# > See also: citation("sfaR")
+# > 
+# > * For any questions, suggestions, or comments on the 'sfaR' package, please make use of Tracker facilities at: >   https://github.com/hdakpo/sfaR/issues Single-frontier examples
 
-## let's estimate the classic frontier for different distributions using 
-## the utility dataset, which contains data on fossil fuel fired 
-## steam electric power generation plants in the United States
+# Fit several inefficiency distributions to the utility cost data.
+# The data describe fossil-fuel steam-electric plants in the United States.
 hlf <- sfacross(formula = log(tc/wf) ~ log(y) + I(1/2 * (log(y))^2) +
  log(wl/wf) + log(wk/wf) + I(1/2 * (log(wl/wf))^2) + I(1/2 * (log(wk/wf))^2) +
  I(log(wl/wf) * log(wk/wf)) + I(log(y) * log(wl/wf)) + I(log(y) * log(wk/wf)),
@@ -140,15 +109,13 @@ yields the following output
 ![sfacross](https://user-images.githubusercontent.com/29732089/235988357-90a74e12-7695-47ae-8b29-3591ca221bcd.png)
 
 ``` r
-## For the latent class stochastic frontier we have:
+# Fit latent-class frontiers with membership or inefficiency-scale covariates.
 lcm2c1 <- sfalcmcross(formula = ly ~ lk + ll + yr, thet = ~initStat, 
  data = worldprod)
-#> Initialization: SFA + halfnormal - normal distributions...
-#> LCM 2 Classes Estimation...
+# > Initialization: SFA + halfnormal - normal distributions... > LCM 2 Classes Estimation...
 lcm2c2 <- sfalcmcross(formula = ly ~ lk + ll + yr, uhet = ~initStat, 
  data = worldprod)
-#> Initialization: SFA + halfnormal - normal distributions...
-#> LCM 2 Classes Estimation...
+# > Initialization: SFA + halfnormal - normal distributions... > LCM 2 Classes Estimation...
 ```
 
 The command `screenreg(list(lcm2c1, lcm2c2))` generates the following
@@ -156,7 +123,7 @@ The command `screenreg(list(lcm2c1, lcm2c2))` generates the following
 ![sfalcmcross](https://user-images.githubusercontent.com/29732089/236163537-dc12e886-84c2-49d4-a943-9d61cfb82000.png)
 
 ``` r
-## The following simulation is used for the sample selection
+# Simulate a sample-selection frontier.
  N <- 2000  # sample size
  set.seed(12345)
  z1 <- rnorm(N)
@@ -173,27 +140,25 @@ The command `screenreg(list(lcm2c1, lcm2c2))` generates the following
  y <- x1 + x2 + e2 - u
  data <- cbind(y = y, x1 = x1, x2 = x2, z1 = z1, z2 = z2, d = d)
  
- ## Estimation using quadrature (Gauss-Kronrod)
+ # Estimate the half-normal model by closed skew-normal evaluation.
  
  selecRes1 <- sfaselectioncross(selectionF = d ~ z1 + z2, frontierF = y ~ x1 + x2, 
  modelType = 'greene10', method = 'bfgs',
  logDepVar = TRUE, data = as.data.frame(data),
- S = 1L, udist = 'hnormal', lType = 'kronrod', Nsub = 100, uBound = Inf,
+ S = 1L, udist = 'hnormal', intRule = 'csn', Nodes = 64,
  simType = 'halton', Nsim = 300, prime = 2L, burn = 10, antithetics = FALSE,
  seed = 12345, itermax = 2000, printInfo = FALSE)
-#> First step probit model...
-#> Second step Frontier model...
+# > First step probit model... > Second step Frontier model...
  
- ## Estimation using quadrature (Gauss-Hermite)
+ # Estimate the same model by Gauss-Hermite quadrature.
  
  selecRes2 <- sfaselectioncross(selectionF = d ~ z1 + z2, frontierF = y ~ x1 + x2, 
  modelType = 'greene10', method = 'bfgs',
  logDepVar = TRUE, data = as.data.frame(data),
- S = 1L, udist = 'hnormal', lType = 'ghermite', Nsub = 100, uBound = Inf,
+ S = 1L, udist = 'hnormal', intRule = 'gh', Nodes = 64,
  simType = 'halton', Nsim = 300, prime = 2L, burn = 10, antithetics = FALSE,
  seed = 12345, itermax = 2000, printInfo = FALSE)
-#> First step probit model...
-#> Second step Frontier model...
+# > First step probit model... > Second step Frontier model...
 ```
 
 The command `screenreg(list(selecRes1, selecRes2))`

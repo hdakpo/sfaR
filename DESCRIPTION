@@ -52,6 +52,7 @@ Imports:
     ucminf
 Suggests: 
     arcopt,
+    frontier,
     future,
     future.apply,
     ipoptr,

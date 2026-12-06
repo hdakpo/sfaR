@@ -47,3 +47,18 @@ jobs:
       - uses: r-lib/actions/check-r-package@v2
         with:
           upload-snapshots: true
+
+documentation:
+  runs-on: ubuntu-latest
+  name: Documentation synchronization
+  steps:
+    - uses: actions/checkout@v3
+    - uses: r-lib/actions/setup-r@v2
+    - uses: r-lib/actions/setup-r-dependencies@v2
+      with:
+        extra-packages: |
+          any::roxygen2
+          any::desc
+        needs: check
+    - name: Check generated help
+      run: Rscript tools/check-documentation.R

@@ -28,3 +28,5 @@ sfaR_devfiles/
 src/**/*.dylib
 src/**/*.a
 src/TMB/sfaTMB-build.rds
+/.quarto/
+**/*.quarto_ipynb
