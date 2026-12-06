@@ -43,7 +43,7 @@ The default is AIC.}
 \item{details}{Logical, default \code{FALSE}.
 Must be named.
 \code{TRUE} returns the value, log criterion, observation and parameter counts,
-effective parameter count, penalty, scope, status, reasons and diagnostics.
+effective parameter count, penalty, scope, verification and reasons.
 Pooled group TIC also contains named group results in \code{components}.}
 
 \item{stage}{Metafrontier result: \code{"groups"} (default) or \code{"meta"}.}
@@ -57,9 +57,11 @@ By default, a numeric scalar.
 Unavailable TIC returns \code{NA_real_} with a warning explaining why.
 With \code{details=TRUE}, a list is returned without availability warnings.
 Its fields are \code{criterion}, \code{value}, \code{logLik}, \code{nobs}, \code{nParameters},
-\code{effectiveParameters}, \code{penalty}, \code{available}, \code{status}, \code{scope}, \code{reasons},
-\code{diagnostics}, \code{notes} and \code{components}.
-\code{status} is \code{"available"}, \code{"unavailable"}, or \code{"unsupported"}.
+\code{effectiveParameters}, \code{penalty}, \code{available}, \code{verified}, \code{status}, \code{scope},
+\code{reasons}, \code{diagnostics}, \code{notes} and \code{components}.
+\code{status} is \code{"available"}, \code{"computed_with_caution"}, \code{"unavailable"} or
+\code{"unsupported"}.
+\code{verified} is \code{NA} for AIC, BIC and HQIC, whose formulas are unchanged.
 Invalid arguments still give errors.
 Standard \code{AIC()} and \code{BIC()} remain available through fitted \code{logLik()}
 methods.
@@ -112,17 +114,29 @@ The normalized information must be positive definite, with smallest
 eigenvalue exceeding \code{sqrt(.Machine$double.eps)} times its largest.
 No pseudoinverse, ridge adjustment or eigenvalue repair is used.
 
-Available TIC requires recorded successful convergence, KKT1, KKT2 and full
-information checks, no active parameter bounds, and an observation-score sum
-within the fitted \code{gradtol}, allowing floating-point summation error.
-A failed requested final Gaussian-order check also precludes TIC.
+A finite TIC is reported whenever the log likelihood, aligned scores and
+observed information support the calculation in an eligible model scope.
+Numerical availability is separate from verification of the fitted solution.
+Convergence, KKT1, KKT2, information flags, active parameter bounds, the
+observation-score sum and requested final integration checks determine
+verification.
+Failed or missing checks retain a computable value with diagnostic cautions.
+They do not suppress it solely because optimization stopped early.
 These checks do not certify a global maximum or theoretical regularity.
 The criterion concerns the fitted numerical likelihood approximation;
 quadrature and simulation sensitivity should still be assessed.
-In contrast to covariance-based SE reporting, a numerically computable trace
-alone does not make an unverified fit eligible for TIC selection.
 
-Positive fitted likelihood weights must equal one;
+With \code{details = FALSE}, an unverified finite TIC issues a warning.
+With \code{details = TRUE}, it returns \code{available = TRUE}, \code{verified = FALSE},
+\code{status = "computed_with_caution"} and explanatory \code{reasons} without warning.
+A verified TIC has \code{status = "available"} and \code{verified = TRUE}.
+Unusable curvature, nonfinite or misaligned scores and unsupported estimator
+scopes still return an unavailable value.
+\code{\link{sfacrossMany}} displays finite unverified TIC values but excludes
+them from automatic TIC rankings.
+
+Positive fitted likelihood weights must equal one, allowing absolute
+rounding error up to \code{64 * .Machine$double.eps};
 zero-weight rows are excluded from the score cross-product.
 Frequency, survey and other non-unit fitted weights are unsupported for TIC
 because they require an explicit sampling/weighting interpretation.
@@ -147,11 +161,16 @@ technology, must not coincide within \code{1e-7} log-density units.
 Identical exact-zero component densities in different nested technologies do
 not by themselves make TIC unavailable.
 Recorded mixture information/variance-collapse diagnostics are also checked.
-These are conservative numerical/support checks, not a proof of mixture
-identifiability or justification for singular class-number comparisons.
+These support checks determine verification, not numerical availability.
+A computable TIC from weak or coincident components is flagged as unverified.
+The checks do not prove mixture identifiability or justify singular
+class-number comparisons.
 
 Metafrontier TIC is available for individual observed groups or their pooled
 independent likelihood, whose TIC penalties add across groups.
+A pooled TIC is available only if every group has a computable value.
+It is verified only if all group TIC results are verified.
+Group-labelled cautions remain in the pooled details.
 This additivity does not change the existing pooled BIC/HQIC formulas.
 Classical TIC is unavailable for Huang's generated-response meta stage,
 two-step endogeneity, or selection/switching estimators with fitted first

@@ -7,7 +7,7 @@
 resettestSFA(
   object,
   power = 2:3,
-  calibration = c("auto", "bootstrap", "chisq", "none"),
+  calibration = c("auto", "bootstrap", "chisq", "chibar", "none"),
   B = 199L,
   seed = 12345L,
   parallel = FALSE,
@@ -15,7 +15,8 @@ resettestSFA(
   refitControl = list(),
   checkAccuracy = TRUE,
   accuracyTol = 1e-05,
-  minSuccess = 1
+  minSuccess = 1,
+  refine = TRUE
 )
 }
 \arguments{
@@ -24,14 +25,23 @@ resettestSFA(
 \item{power}{Distinct integer powers of the fitted frontier, each at least
 two, default \code{2:3}.}
 
-\item{calibration}{\code{"auto"}, \code{"bootstrap"}, \code{"chisq"}, or \code{"none"}.
-Auto uses chi-squared calibration for regular finite restrictions.
-It uses a restricted-null parametric bootstrap for no inefficiency,
-registered singular embeddings and embedded nulls on optimizer bounds.
-No universal chi-squared mixture is assigned across the nineteen families.}
+\item{calibration}{\code{"auto"}, \code{"bootstrap"}, \code{"chisq"}, \code{"chibar"}, or
+\code{"none"}.
+For a one-fit no-inefficiency test, auto uses chi-bar-square calibration
+for a registered family when its specification checks pass.
+Other specifications use bootstrap calibration.
+The registered families and assumptions are described below.
+For two-fit comparisons, auto uses chi-squared calibration for regular
+finite restrictions and bootstrap for singular or boundary embeddings.
+Explicit \code{"chibar"} is rejected outside its registered scope.
+\code{"none"} returns the statistic with an unavailable p-value;
+it does not change the statistic's theoretical null distribution.}
 
 \item{B}{Number of null bootstrap replications, default 199.
-Use at least 999 for a final analysis and inspect Monte Carlo uncertainty.}
+Used only when bootstrap calibration is selected.
+With all replications successful, \code{1 / (B + 1)} is the smallest reported
+bootstrap p-value.
+Choose \code{B} for the required resolution and inspect Monte Carlo uncertainty.}
 
 \item{seed}{Reproducible outer simulation seed.
 The caller's random state is restored.}
@@ -58,11 +68,21 @@ in that check, default \code{1e-5}.}
 one.
 Lower values explicitly permit a p-value conditional on successful jobs.
 Every failed job remains in the returned record.}
+
+\item{refine}{Automatically refine failed fits on their fitted integration
+grid, default \code{TRUE}.
+The recorded objective, score and KKT2 tolerances and parameter bounds are
+retained.
+Use \code{FALSE} to disable these conditional attempts.}
 }
 \value{
 An \code{sfaDiagnostic}/\code{htest} result with effective rank, requested
 powers, reference fits, captured refitting messages and accuracy records.
 Bootstrap results retain every replication, including failures.
+\code{resetIndexCoefficients} records the coefficients used to build the powers.
+\code{refinement$indexReference} records any refinement before that construction.
+The returned comparison fits are the actual fits used for the reported
+likelihood difference.
 }
 \description{
 Add powers of the fitted structural frontier and compare the enlarged model
@@ -82,6 +102,13 @@ Zero coefficients for the added terms embed the restricted starting point.
 Under bootstrap calibration, the restricted model is re-estimated and its
 powers are rebuilt separately for each simulated response.
 Auto calibration uses a regular interior chi-squared reference.
+Chi-bar-square calibration is not registered for this equality-restriction
+test.
+The restricted fit is refined before constructing its fitted-index powers.
+The enlarged fit and bootstrap comparisons use the same unchanged-tolerance
+refinement policy as \code{lrtestSFA()}.
+\code{refine = FALSE} disables those conditional attempts.
+\code{calibration = "none"} still returns the statistic without a p-value.
 The test concerns the frontier functional form conditional on the specified
 error distributions and does not isolate a unique source of misspecification.
 }

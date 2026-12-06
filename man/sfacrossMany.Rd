@@ -97,6 +97,7 @@ A common complete start vector is rejected because family layouts differ.}
 \value{
 An object of class \code{sfacrossMany}, containing named \code{fits}, a
 comparison table, per-family diagnostics, retained row indices and controls.
+The comparison includes \code{TIC_verified} and \code{TIC_status} alongside TIC.
 }
 \description{
 Fit separate ordinary sfacross models on one common complete estimation
@@ -114,6 +115,11 @@ Errors and warnings are retained in diagnostics.
 All attempted families remain visible in the comparison table.
 A fit is ranked only if it passes the required convergence and numerical
 checks and the selected criterion is available.
+For TIC, its separate \code{verified} flag must also be \code{TRUE}.
+A finite unverified TIC remains in the table with \code{TIC_verified = FALSE}
+and \code{TIC_status = "computed_with_caution"}, but receives no TIC rank.
+TIC verification does not add a ranking restriction when another criterion
+is selected.
 
 Equal node counts do not guarantee equal integration accuracy across
 families.

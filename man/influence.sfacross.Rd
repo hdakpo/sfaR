@@ -18,6 +18,7 @@
   refitControl = list(),
   checkAccuracy = TRUE,
   accuracyTol = 1e-05,
+  refine = TRUE,
   ...
 )
 
@@ -32,6 +33,7 @@
   refitControl = list(),
   checkAccuracy = TRUE,
   accuracyTol = 1e-05,
+  refine = TRUE,
   ...
 )
 
@@ -74,6 +76,9 @@ quadrature at the final estimates, default \code{TRUE}.}
 observation log-density difference and the total log-likelihood difference
 in that check, default \code{1e-5}.}
 
+\item{refine}{Refine failed reference or deletion fits automatically,
+preserving their recorded tolerances and bounds.}
+
 \item{...}{Unused arguments are rejected.}
 
 \item{x}{A returned frontier diagnostic or influence result.}
@@ -84,6 +89,22 @@ target, normalization, row identifiers, coefficient changes, per-case job
 records, controls and the reference fit.
 \code{cooks.distance()} returns a named numeric \code{sfaCook} vector, with job
 diagnostics and normalization in attributes.
+Its \code{reasons}, \code{referenceValid} and \code{referenceDiagnostics} attributes record
+the reference checks.
+For either result, \code{diagnostics} gives the requested row, success, failure
+reason and processing \code{stage} (\code{"reference"}, \code{"refit"}, \code{"refinement"},
+\code{"alignment"}, \code{"convergence"}, \code{"accuracy"}, \code{"target"}, \code{"distance"}
+or \code{"complete"}).
+\code{jobs} retains captured output and detailed failure diagnostics.
+\code{referenceRefinement} records the reference attempts.
+Each job has a \code{refinement} record with starting and final coefficients,
+likelihoods, convergence checks, captured conditions and the selected
+attempt.
+\code{diagnostics$refined} and \code{diagnostics$refinementAttempts} summarize deletion
+recovery and the number of attempts.
+Cook-distance vectors retain \code{referenceRefinement} as an attribute.
+Use \code{attr(distance, "diagnostics")} for a Cook-distance vector, or
+\code{result$diagnostics} for an influence result.
 Both preserve the original retained-row order.
 }
 \description{
@@ -109,6 +130,33 @@ Stored training bases and original factor levels are preserved.
 A deletion that loses identification, fails convergence or fails a requested
 finer-grid check receives an unavailable distance with an explanation.
 The full fit must pass convergence and curvature checks.
+Failed reference and deletion fits are refined automatically when their
+recorded controls and bounds are available.
+Refinement uses the fitted integration grid, with at most two attempts of
+200 iterations each, stopping as soon as the checks pass.
+Unbounded fits use Newton's method;
+fits with finite parameter bounds use \code{nlminb}.
+The objective, score and KKT2 tolerances are preserved.
+If Newton's method stops above the score tolerance, a backtracked Newton
+correction may supply the next starting point.
+It must reduce the maximum absolute score and satisfy the same objective
+tolerance.
+At most eight step lengths are tried for that correction.
+It is recorded and cannot bypass the final optimizer or KKT checks.
+A refined fit must pass the original checks, and its log likelihood must not
+decrease beyond the recorded objective tolerance.
+The allowed decrease is \code{tol * max(1, abs(initialLogLik))}.
+Otherwise the original failed fit is retained and its distance stays \code{NA}.
+A failed fitted-grid check is not repaired by optimizer refinement.
+Use \code{refine = FALSE} to disable these attempts.
+If the reference fit fails these checks, no deletion model is estimated.
+The returned diagnostics identify the reference failure, and a warning
+explains why every requested distance is unavailable.
+Printed results also summarize failure reasons.
+Supplying \code{refitControl} refits the reference model as well as each deletion;
+this can be used to refine a fit whose optimizer stopped before satisfying
+the score tolerance.
+The original fitted object is unchanged.
 This exact deletion diagnostic is computationally expensive.
 It does not substitute a one-step score approximation.
 Simulated-likelihood fits are re-estimated by deterministic quadrature,
@@ -124,6 +172,12 @@ fit <- sfacross(log(PROD) ~ log(AREA) + log(LABOR), data = ricephil)
 d <- cooks.distance(fit, parallel = TRUE, progress = TRUE)
 head(sort(d, decreasing = TRUE))
 influence(fit, target = "efficiencies", cases = 1:10)
+
+# Inspect the checks and any automatic refinement attempts.
+attr(d, "diagnostics")
+attr(d, "referenceRefinement")
+# Disable automatic refinement when reproducing an earlier calculation.
+d <- cooks.distance(fit, cases = 1:5, refine = FALSE)
 }
 }
 \seealso{

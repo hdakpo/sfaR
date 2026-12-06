@@ -72,7 +72,7 @@ Wang and Ye, 2020).}
 \item{\code{"lindley"}}{Lindley (Yenilmez, 2024).}
 \item{\code{"nakagami"}}{Nakagami (Stead, 2024).}
 \item{\code{"invgauss"}}{Inverse Gaussian (Ghadge, 2012).}
-\item{\code{"birnsaun"}}{Birnbaum-Saunders.}
+\item{\code{"birnsaun"}}{Birnbaum-Saunders (This package).}
 \item{\code{"gengamma"}}{Generalized gamma (Griffin, 2008).}
 \item{\code{"betaexpo"}}{Beta-exponential (Nigusie, 2023).}
 \item{\code{"gb2"}}{Generalized beta of the second kind (Makieła, 2022).}

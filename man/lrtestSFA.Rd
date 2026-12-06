@@ -9,7 +9,7 @@
 lrtestSFA(
   object,
   alternative = NULL,
-  calibration = c("auto", "bootstrap", "chisq", "none"),
+  calibration = c("auto", "bootstrap", "chisq", "chibar", "none"),
   B = 199L,
   seed = 12345L,
   parallel = FALSE,
@@ -17,7 +17,8 @@ lrtestSFA(
   refitControl = list(),
   checkAccuracy = TRUE,
   accuracyTol = 1e-05,
-  minSuccess = 1
+  minSuccess = 1,
+  refine = TRUE
 )
 
 \method{lrtest}{sfacross}(
@@ -31,7 +32,8 @@ lrtestSFA(
   refitControl = list(),
   checkAccuracy = TRUE,
   accuracyTol = 1e-05,
-  minSuccess = 1
+  minSuccess = 1,
+  refine = TRUE
 )
 
 \method{print}{sfaDiagnostic}(x, ...)
@@ -43,14 +45,23 @@ lrtestSFA(
 inefficiency.
 When supplied, \code{object} is the restricted model.}
 
-\item{calibration}{\code{"auto"}, \code{"bootstrap"}, \code{"chisq"}, or \code{"none"}.
-Auto uses chi-squared calibration for regular finite restrictions.
-It uses a restricted-null parametric bootstrap for no inefficiency,
-registered singular embeddings and embedded nulls on optimizer bounds.
-No universal chi-squared mixture is assigned across the nineteen families.}
+\item{calibration}{\code{"auto"}, \code{"bootstrap"}, \code{"chisq"}, \code{"chibar"}, or
+\code{"none"}.
+For a one-fit no-inefficiency test, auto uses chi-bar-square calibration
+for a registered family when its specification checks pass.
+Other specifications use bootstrap calibration.
+The registered families and assumptions are described below.
+For two-fit comparisons, auto uses chi-squared calibration for regular
+finite restrictions and bootstrap for singular or boundary embeddings.
+Explicit \code{"chibar"} is rejected outside its registered scope.
+\code{"none"} returns the statistic with an unavailable p-value;
+it does not change the statistic's theoretical null distribution.}
 
 \item{B}{Number of null bootstrap replications, default 199.
-Use at least 999 for a final analysis and inspect Monte Carlo uncertainty.}
+Used only when bootstrap calibration is selected.
+With all replications successful, \code{1 / (B + 1)} is the smallest reported
+bootstrap p-value.
+Choose \code{B} for the required resolution and inspect Monte Carlo uncertainty.}
 
 \item{seed}{Reproducible outer simulation seed.
 The caller's random state is restored.}
@@ -77,6 +88,12 @@ in that check, default \code{1e-5}.}
 one.
 Lower values explicitly permit a p-value conditional on successful jobs.
 Every failed job remains in the returned record.}
+
+\item{refine}{Automatically refine failed fits on their fitted integration
+grid, default \code{TRUE}.
+The recorded objective, score and KKT2 tolerances and parameter bounds are
+retained.
+Use \code{FALSE} to disable these conditional attempts.}
 
 \item{...}{For the lmtest method, at most one larger nested sfacross fit.
 Other arguments must be named.}
@@ -120,16 +137,72 @@ The corresponding constant shift must be unbounded toward zero inefficiency.
 Normal location parameters must also admit zero for the checked closure.
 Zero inefficiency is generally a boundary with unidentified nuisance
 parameters, so ordinary degrees-of-freedom subtraction is inappropriate.
-Bootstrap samples come from this restricted Gaussian model.
+The registered constant-scale families are half-normal, exponential,
+Rayleigh, generalized exponential, Lindley, uniform, weighted exponential
+and truncated skewed Laplace.
+Their asymptotic reference is a half-and-half mixture of a point mass at zero
+and a chi-squared distribution with one degree of freedom.
+For exponential inefficiency, \code{sigma_u} is both the mean and standard
+deviation, so the no-inefficiency null has \code{sigma_u = 0}.
+Generalized exponential here has its exponentiated shape fixed at two.
+After profiling the frontier intercept and total variance, seven families
+have the same one-sided third-order skewness departure.
+Lindley's changing mixture approaches the exponential distribution locally.
+Weighted exponential and truncated skewed Laplace retain this same score
+direction uniformly over their compactified shape ranges.
+Uniform inefficiency instead has a one-sided fourth-order negative-kurtosis
+departure, giving the same mixture with a different local scale rate.
+The technical appendix develops these profiled likelihood arguments.
+Their assumptions include independent correctly specified observations,
+a regular fixed design, positive null noise variance and consistent
+maximization of the likelihood over its declared domain.
+Numerical checks and null simulations assess implementation and finite-sample
+behavior;
+they do not prove global maximization for a particular fit.
+Lee (1993) treats the classical half-normal singular-information problem.
+Stata's frontier manual also documents the mixture for ordinary exponential
+inefficiency.
+For a positive statistic \code{d}, its p-value is
+\code{0.5 * pchisq(d, 1, lower.tail = FALSE)}.
+A zero statistic has p-value one.
+The 5 percent critical value is \code{qchisq(0.9, 1)}.
+Registration requires one nonzero constant column in each of \code{uhet} and
+\code{vhet}, a free constant direction in the frontier design and unbounded
+optimizer coordinates.
+Constant columns need not be named \code{(Intercept)}.
+Other inefficiency laws, nonconstant variance equations, a frontier without
+a constant direction, and finite coefficient boxes are outside this analytic
+registration.
+This is a conservative implementation scope, not a claim that every omitted
+case lacks an asymptotic result.
+No universal mixture is inferred by counting parameters that disappear under
+the no-inefficiency null.
+
+Bootstrap samples come from the restricted Gaussian model.
 Both the Gaussian and frontier models are re-estimated on each sample.
 The Gaussian limit is included explicitly as a candidate in the alternative
 closure, permitting an LR statistic of zero without requiring an invertible
 interior frontier Hessian.
-Weak Gaussian-boundary refits receive an additional polishing stage,
-with both attempts recorded.
-Bounded fits retain their constraints in an nlminb retry;
-unbounded fits use a Newton stage.
-Material optimization failures remain failed jobs.
+Each refinement stage allows at most two attempts of 200 iterations on the
+fitted criterion.
+Newton's method is used without finite coefficient bounds;
+bounded fits use \code{nlminb} with the recorded bounds.
+A checked Newton correction may supply the next start when the likelihood
+changes at floating-point precision but the score still exceeds \code{gradtol}.
+It must reduce the score and respect the original objective tolerance.
+It cannot replace the final test-specific convergence checks.
+Gaussian-boundary LR verification retains its optimizer, projected-score
+and feasibility checks, including the explicit Gaussian closure candidate.
+It does not impose an invertible full native information matrix on fits
+approaching that boundary.
+Unresolved failures still withhold the p-value.
+
+The Gaussian null keeps its existing numerical criteria: objective tolerance
+\code{1e-12} and maximum projected score strictly below \code{1e-4}.
+If needed, it receives up to two bounded or unbounded \code{nlminb} retries using
+those same criteria.
+Its refinement record identifies these null-model settings separately from
+the fitted frontier controls.
 
 With two fits, the shared registry supports finite embeddings between
 distributions, as listed by \code{\link{nestingSFA}}, and nested equations
@@ -200,9 +273,10 @@ a p-value.
 Regular restricted-model checks remain required for the observed sample.
 Bootstrap refits may attain declared constraints when their feasible score
 and curvature checks pass.
-A stationary, feasible fit whose backend failed receives one recorded
-restart, with an objective tolerance no tighter than \eqn{10^{-10}}.
-Score and curvature tolerances remain unchanged.
+Failed observed and bootstrap fits use the same shared refinement policy,
+with their test-specific checks retained.
+Unlike the earlier stationary restart, it does not change objective
+tolerances.
 At a registered singular alternative, finite feasible stationary fits do not
 need an invertible full native Hessian for this bootstrap LR calculation.
 This relaxation does not apply to chi-squared inference or to arbitrary
@@ -226,15 +300,50 @@ This prevents row deletion or simulation from reassigning observation draw
 streams, and the returned reference fits identify the criterion used.
 Finer-grid checks assess numerical sensitivity, not a global optimum.
 }
+\section{Calibration and refinement records}{
+
+\code{calibrationRequested} records the one-fit request, while \code{calibration} names
+the reference actually used.
+\code{chiBarSquare} records analytic eligibility and its reasons.
+For a supported model it includes mixture weights, component degrees of
+freedom and critical values.
+Its \code{id} identifies the family-specific constant-scale registration.
+\code{localOrder} is four for uniform and three for the other registered families.
+This is the order of the first surviving cumulant, not chi-squared degrees
+of freedom.
+\code{departure} is \code{negative_kurtosis} for uniform and \code{oriented_skewness}
+otherwise.
+Unsupported models do not receive mixture weights.
+\code{refinement} stores observed-fit attempt histories;
+bootstrap jobs retain their corresponding histories as well.
+Two-fit histories distinguish initial and finer-grid refinement and the
+selected larger-model search.
+Each history records controls, starting and final coefficients, likelihoods,
+convergence checks, captured conditions and the selected attempt.
+A higher unverified alternative criterion still prevents inference from a
+lower verified point.
+Final integration checks are repeated after accepted refinement.
+Original fitted objects are unchanged.
+}
+
 \examples{
 \dontrun{
 fit <- sfacross(log(PROD) ~ log(AREA) + log(LABOR), data = ricephil)
-lrtestSFA(fit, B = 999)
+lrtestSFA(fit)
+lrtestSFA(fit, calibration = "chibar")
+exp_fit <- update(fit, udist = "exponential")
+lrtestSFA(exp_fit)
+lrtestSFA(exp_fit, calibration = "chibar")
+ray_fit <- update(fit, udist = "rayleigh")
+ray_lr <- lrtestSFA(ray_fit)
+ray_lr$chiBarSquare
+lrtestSFA(fit, calibration = "bootstrap", B = 999)
 larger <- update(fit, formula = . ~ . + I(log(AREA)^2))
 lrtestSFA(fit, larger)
 future::plan(future::multisession, workers = 2)
 progressr::handlers("txtprogressbar")
-lrtestSFA(fit, B = 999, parallel = TRUE, progress = TRUE)
+lrtestSFA(fit, calibration = "bootstrap", B = 999,
+          parallel = TRUE, progress = TRUE)
 future::plan(future::sequential)
 }
 }
@@ -242,6 +351,20 @@ future::plan(future::sequential)
 Coelli, T.J. (1995). Estimators and hypothesis tests for a stochastic
 frontier function: A Monte Carlo analysis.
 \emph{Journal of Productivity Analysis}, \bold{6}, 247--268.
+
+Lee, L.-F. (1993).
+Asymptotic distribution of the maximum likelihood estimator for a stochastic
+frontier function model with a singular information matrix.
+\emph{Econometric Theory}, \bold{9}, 413--430.
+
+Kodde, D.A., and Palm, F.C. (1986).
+Wald criteria for jointly testing equality and inequality restrictions.
+\emph{Econometrica}, \bold{54}, 1243--1248.
+
+StataCorp.
+\emph{Stata Base Reference Manual}, frontier: Stochastic frontier models,
+pp. 6--8.
+\url{https://www.stata.com/manuals/rfrontier.pdf}.
 }
 \seealso{
 \code{\link{nestingSFA}}, \code{\link{resettestSFA}},

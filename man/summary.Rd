@@ -178,6 +178,10 @@ Single-frontier, mixture and selection summaries retain the fitted fields,
 including the stage history.
 Scalar \code{Eu}, \code{Varu}, \code{Expu}, \code{sigmauSq}, and \code{sigmavSq} are retained for
 single-frontier compatibility.
+\code{frontierWald} stores the ordinary-frontier joint Wald \code{statistic}, \code{df},
+\code{p.value}, tested \code{coefficients} and \code{estimate}, \code{covarianceSource},
+\code{available}, \code{verified}, \code{caution}, \code{status}, \code{hypothesis} and \code{reasons}.
+Its status is \code{"available"}, \code{"computed_with_caution"} or \code{"unavailable"}.
 \code{chisq}, where available, retains twice the fitted minus OLS log criterion
 as a descriptive compatibility field, without a reference distribution.
 Print methods return their argument invisibly and do not round stored values.
@@ -312,6 +316,39 @@ convergence/integration checks.
 These checks do not prove global optimality.
 Objects without convergence diagnostics use the covariance checks alone.
 }
+\section{Joint frontier significance}{
+
+Ordinary \code{sfacross} summaries test whether all non-intercept coefficients in
+the frontier equation are zero.
+The intercept is identified from the fitted frontier design.
+Factor contrasts, transformed terms and interactions are included among the
+tested columns.
+Without an intercept, every frontier coefficient is tested.
+Location, variance and shape coefficients are excluded from the restriction.
+
+With tested vector \eqn{\widehat{\beta}_s} and its covariance block
+\eqn{V_s}, the statistic is
+\deqn{W=\widehat{\beta}_s' V_s^{-1}\widehat{\beta}_s.}
+The block is taken from the full covariance used for the coefficient table,
+accounting for estimation of nuisance parameters.
+It is not obtained by inverting a frontier-only Hessian.
+Under the usual regularity conditions, the reference distribution is
+chi-squared with one degree of freedom per tested coefficient.
+This concerns joint frontier significance, not the presence of inefficiency
+or overall specification adequacy.
+
+The aligned covariance and standard errors must support the tested block.
+The block must also be positive definite and numerically usable after
+diagonal normalization.
+Cholesky solves avoid explicit inversion, and no pseudoinverse is used.
+An intercept-only model has no test, with an availability explanation.
+A computable test remains visible when convergence, KKT or integration
+checks fail, with diagnostic cautions.
+Missing recorded checks also mark the result as unverified.
+These cautions do not change the stored coefficient estimates or covariance.
+Summarizing a model does not refit it or construct a robust covariance.
+}
+
 \section{Printed output and convergence diagnostics}{
 
 The printed summary separates model information, coefficient estimates,

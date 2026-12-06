@@ -116,7 +116,7 @@ Wang and Ye, 2020).}
 \item{\code{"lindley"}}{Lindley (Yenilmez, 2024).}
 \item{\code{"nakagami"}}{Nakagami (Stead, 2024).}
 \item{\code{"invgauss"}}{Inverse Gaussian (Ghadge, 2012).}
-\item{\code{"birnsaun"}}{Birnbaum-Saunders.}
+\item{\code{"birnsaun"}}{Birnbaum-Saunders (This package).}
 \item{\code{"gengamma"}}{Generalized gamma (Griffin, 2008).}
 \item{\code{"betaexpo"}}{Beta-exponential (Nigusie, 2023).}
 \item{\code{"gb2"}}{Generalized beta of the second kind (Makieła, 2022).}
@@ -157,9 +157,9 @@ a derivative-free method.}
 \item{\code{"cg_descent"}}{Hager-Zhang conjugate-gradient optimization using
 CG_DESCENT 6.8.}
 \item{\code{"mla"}}{Marquardt-Levenberg optimization using the optional
-\pkg{marqLevAlg} package.}
+\CRANpkg{marqLevAlg} package.}
 \item{\code{"arc"}}{Adaptive cubic regularization using the optional
-\pkg{arcopt} package.}
+\CRANpkg{arcopt} package.}
 \item{\code{"solnp"}}{Nonlinear optimization using the optional
 \pkg{Rsolnp} package.}
 \item{\code{"ipopt"}}{IPOPT using the optional \pkg{ipoptr} package.}
@@ -664,21 +664,14 @@ A status message describes the optimizer's stopping rule, not the KKT
 outcome.
 Warnings arising while constructing starting values are captured as
 \code{initialization$notes} when finite usable starts are obtained.
-Starting-value moment calculations are stored in \code{initialization$moments},
-or by class in \code{initialization$classes} for mixtures.
+Starting-value moment calculations are stored in \code{initialization$moments}.
 The starting vector is stored in \code{startVal}.
-If an automatic mixture initializer fails but a valid fallback is available,
-the fallback and its reason are recorded.
 Detailed notes are printed only when \code{printInfo = TRUE} and remain visible
 in \code{summary()}.
 Opposite-sign OLS residual skewness is a stored diagnostic note.
 Invalid starts and failed required initialization remain errors.
 Warnings from the actual optimization and final numerical checks are not
 suppressed by this starting-value policy.
-For mixture preliminary fits, warnings are recorded with their
-initialization notes;
-main-fit warnings retain their existing behavior.
-Supplying complete mixture starts skips automatic initialization.
 }
 
 \section{Local optimality diagnostics}{
@@ -729,27 +722,27 @@ log(OTHER), udist = 'genexponential', data = ricephil, S = 1, method =
 'bfgs')
 summary(cb_p_ge)
 
+cb_p_wb <- sfacross(formula = log(PROD) ~ log(AREA) + log(LABOR) + log(NPK) +
+log(OTHER), udist = 'weibull', data = ricephil, S = 1, method =
+'bfgs', intRule = "gl", Nodes = 32)
+summary(cb_p_wb)
+
+## Compare with a higher fixed Gaussian order:
+
+cb_p_wb2 <- sfacross(formula = log(PROD) ~ log(AREA) + log(LABOR) +
+log(NPK) + log(OTHER), udist = 'weibull', data = ricephil, S = 1, method =
+'bfgs', intRule = "gl", Nodes = 96)
+summary(cb_p_wb2)
+
 # Using data on U.S. electric utility industry
 ## Cost frontier Gamma distribution
 tl_u_g <- sfacross(formula = log(cost/fprice) ~ log(output) +
 I(log(output)^2) +
 I(log(lprice/fprice)) + I(log(cprice/fprice)), udist = 'gamma', uhet = ~ 1,
-data = electricity, S = -1, method = 'bfgs', simType = 'halton', Nsim = 200,
-hessianType = 2)
+data = electricity, S = -1, method = 'bfgs', intRule = "sl",
+simType = 'halton', Nsim = 200, hessianType = 2)
 summary(tl_u_g)
 
-\dontrun{
-fit <- sfacross(log(PROD) ~ log(AREA) + log(LABOR), data = ricephil,
-               udist = "hnormal", uhet = ~ 1)
-efficiencies(fit)
-fit_g <- sfacross(log(PROD) ~ log(AREA) + log(LABOR), data = ricephil,
-                 udist = "gamma", intRule = "gl",
-                 Nodes = 96)
-# Compare with a higher fixed Gaussian order:
-finer_fit <- sfacross(log(PROD) ~ log(AREA) + log(LABOR),
-                        data = ricephil, udist = "gamma",
-                        intRule = "gl", Nodes = 640)
-}
 
 }
 \references{
