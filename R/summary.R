@@ -66,6 +66,13 @@
 #'   Very small or large coefficients and gradients use scientific notation.
 #'
 #' @details
+#' Likelihood-domain status is reported separately from convergence and
+#' covariance.
+#' Usable standard errors remain visible when the domain is unverified, with
+#' a caution rather than automatic suppression.
+#' See \code{\link{likelihoodDomain}} for the scope of the sufficient check.
+#'
+
 #' Endogenous summaries follow the shared coefficient, shape and diagnostic
 #' layout.
 #' `grad` and `ci` add fitted-score and Wald-interval columns.
@@ -492,6 +499,10 @@ print.summary.sfacross <- function(
   }
   .sfa_report_frontier_wald_print(x$frontierWald, digits)
   .sfa_report_section("Estimation diagnostics")
+  .sfa_report_field(
+    "Likelihood domain",
+    x$likelihoodDomain$status %||% "unverified"
+  )
   .sfa_report_field("Optimizer", x$optType %||% "not recorded")
   .sfa_report_field("Iterations", x$nIter %||% NA_integer_)
   diagnostics <- x$convergenceDiagnostics %||% x$mleObj$convergenceDiagnostics
@@ -799,6 +810,7 @@ summary.sfaendocross <- function(
       nEndogenous = length(object$endogenousNames),
       firstStage = object$firstStage$diagnostics,
       reducedForm = object$reducedForm,
+      likelihoodDomain = .sfa_likelihood_domain(object),
       convergence = object$convergenceDiagnostics,
       optimizer = object$method,
       optimizerStatus = object$mleObj$backend_message,
@@ -811,6 +823,7 @@ summary.sfaendocross <- function(
       inferenceNotes = unique(c(
         inference$notes,
         object$diagnosticNotes,
+        .sfa_likelihood_domain(object)$reasons,
         momentNotes
       )),
       mlDate = object$mlDate,
@@ -916,6 +929,10 @@ print.summary.sfaendocross <- function(
   .sfa_report_section("Estimation diagnostics")
   .sfa_report_field("Optimizer", x$optimizer %||% "not recorded")
   .sfa_report_field("Status", x$optimizerStatus %||% "not recorded")
+  .sfa_report_field(
+    "Likelihood domain",
+    x$likelihoodDomain$status %||% "unverified"
+  )
   .sfa_report_convergence(x$convergence, digits)
   accuracy <- x$intInfo$accuracy
   if (isTRUE(accuracy$enabled)) {
@@ -959,6 +976,7 @@ summary.sfametacross <- function(
   source = c("default", "conditional", "paper", "bootstrap")
 ) {
   .sfa_meta_require_current(object)
+  object$likelihoodDomain <- .sfa_likelihood_domain(object)
   .sfa_logical(efficiency, "efficiency")
   level <- .sfa_level(level)
   source <- match.arg(source)
@@ -1038,6 +1056,7 @@ summary.sfametacross <- function(
       call = object$call,
       approach = object$approach,
       control = object$metaControl,
+      likelihoodDomain = object$likelihoodDomain,
       groupTable = table,
       groups = groups,
       meta = meta,
@@ -1084,6 +1103,10 @@ print.summary.sfametacross <- function(
   .sfa_logical(groupDetails, "groupDetails")
   digits <- .sfa_number(digits, "digits", 1, 22, integer = TRUE)
   .sfa_report_section(paste("Known-group metafrontier:", x$approach))
+  .sfa_report_field(
+    "Likelihood domain",
+    x$likelihoodDomain$status %||% "unverified"
+  )
   cat("Group estimates and convergence\n")
   print(x$groupTable, row.names = FALSE, digits = digits)
   if (groupDetails) {
@@ -1199,9 +1222,14 @@ summary.sfabootstrap <- function(
   if (source == "bootstrap" && length(list(...))) {
     stop("Unused bootstrap summary arguments.", call. = FALSE)
   }
+  bootstrap_ready <- isTRUE(object$bootstrap$valid) &&
+    .sfa_boot_domain_valid(object)
+  if (source == "bootstrap" && !bootstrap_ready) {
+    .sfa_boot_result(object, "coefficients")
+  }
   s <- if (source == "default") summary(.sfa_boot_base(object), ...) else list()
   s$bootstrapOnly <- source == "bootstrap"
-  s$bootstrapSummary <- if (isTRUE(object$bootstrap$valid)) {
+  s$bootstrapSummary <- if (bootstrap_ready) {
     .sfa_boot_table(object, "coefficients", conf.level)
   } else {
     NULL
@@ -1215,6 +1243,8 @@ summary.sfabootstrap <- function(
     "scope",
     "failures"
   )]
+  s$bootstrapDiagnostics$valid <- bootstrap_ready
+  s$bootstrapDiagnostics$domainVerified <- .sfa_boot_domain_valid(object)
   class(s) <- unique(c("summary.sfabootstrap", class(s)))
   s
 }
@@ -1302,7 +1332,8 @@ summary.sfabiecross <- function(
         NULL
       },
       bound = predict.sfabiecross(object, type = "bound"),
-      notes = se$notes,
+      likelihoodDomain = .sfa_likelihood_domain(object),
+      notes = unique(c(se$notes, .sfa_likelihood_domain(object)$reasons)),
       grid = object$grid
     ),
     keep.null = TRUE
@@ -1344,6 +1375,10 @@ print.summary.sfabiecross <- function(
     digits = digits
   )
   .sfa_report_section("Estimation diagnostics")
+  .sfa_report_field(
+    "Likelihood domain",
+    x$likelihoodDomain$status %||% "unverified"
+  )
   .sfa_report_convergence(x$convergenceDiagnostics, digits)
   cat(
     "Final grid accuracy:",

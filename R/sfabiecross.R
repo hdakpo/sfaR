@@ -86,6 +86,17 @@
 #' `partialEffects()` includes estimated-bound paths through the chain rule.
 #' Fixed numeric bounds are held fixed when covariates change.
 #'
+#' @section Likelihood domain:
+#' New fits store `likelihoodDomain`, independently of convergence and
+#' covariance.
+#' Use \code{\link{likelihoodDomain}} to recompute the sufficient collapse-path
+#' checks from the recorded bounds and positive-weight fitted design.
+#' Finite estimates and usable standard errors remain available with cautions.
+#' An unverified domain prevents automatic ranking and calibrated LR inference;
+#' Checked bootstrap inference requires the original and accepted refits
+#' to pass.
+#' No variance floor is imposed automatically.
+#'
 #' @return An object inheriting from `sfabiecross` and `sfacross`, with parent
 #' and bound indices, integration checks, covariance and refitting information.
 #' Zero-weight training rows have missing moment and efficiency predictions.
@@ -544,6 +555,7 @@ sfabiecross <- function(
     object$dataTable$.sfa_bie_bound <- if (!estimated) exp(fixed) else NULL
     object$refitSpec <- .sfa_refit_record("sfabiecross", environment())
     class(object) <- c("sfabiecross", "sfacross")
+    object$likelihoodDomain <- .sfa_likelihood_domain(object)
     if (opt$warn_nonconvergence && !object$inferenceReady) {
         warning(
             "Bounded frontier checks did not pass; inspect convergence, information and integration diagnostics.",

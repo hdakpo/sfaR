@@ -71,6 +71,11 @@ Extract AIC, BIC, HQIC or Takeuchi's information criterion (TIC), with
 optional information about the likelihood scope, penalty and availability.
 }
 \details{
+Finite criteria describe the evaluated local fit and do not certify its
+likelihood domain.
+Use \code{\link{likelihoodDomain}} to inspect that separate assessment;
+\code{\link{sfacrossMany}} withholds ranks on unverified domains.
+
 With log criterion \eqn{\ell}, parameter count \eqn{p} and positive-weight
 likelihood count \eqn{n}, the ordinary criteria are
 \deqn{\mathrm{AIC}=-2\ell+2p,\quad

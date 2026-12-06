@@ -569,6 +569,17 @@
 #' These diagnostics do not suppress usable covariance-based coefficient
 #' standard errors.
 #'
+#' @section Likelihood domain:
+#' New fits store `likelihoodDomain`, independently of convergence and
+#' covariance.
+#' Use \code{\link{likelihoodDomain}} to recompute the sufficient collapse-path
+#' checks from the recorded bounds and positive-weight fitted design.
+#' Finite estimates and usable standard errors remain available with cautions.
+#' An unverified domain prevents automatic ranking and calibrated LR inference;
+#' Checked bootstrap inference requires the original and accepted refits
+#' to pass.
+#' No variance floor is imposed automatically.
+#'
 #' @return An object of class `sfacross`.
 #' Its main components are:
 #' \describe{
@@ -1330,6 +1341,7 @@ sfacross <- function(
   class(out) <- "sfacross"
   out$control <- out$optimizerControl <- control
   out$refitSpec <- .sfa_refit_record("sfacross", environment())
+  out$likelihoodDomain <- .sfa_likelihood_domain(out)
   out
 }
 

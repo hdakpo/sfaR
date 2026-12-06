@@ -57,6 +57,13 @@
 #'   retained.
 #'   Use `FALSE` to disable these conditional attempts.
 #' @details
+#' LR calibration and simulated LR/RESET comparisons require the shared
+#' \code{\link{likelihoodDomain}} check for the reference and refitted models.
+#' An unverified domain leaves finite local criteria visible but withholds a
+#' calibrated p-value, even when convergence or accuracy checks are disabled.
+#' No noise floor or optimizer tolerance is changed automatically.
+#'
+
 #' The statistic is twice the unrestricted minus restricted log likelihood.
 #' Fits must use identical retained rows, shared data, response expression,
 #' orientation and response interpretation, with unit weights on every row.
@@ -341,7 +348,10 @@ lrtestSFA <- function(
   .sfa_logical(parallel, "parallel")
   .sfa_logical(progress, "progress")
   if (!is.null(alternative) && calibration == "chibar") {
-    stop("Chi-bar-square calibration is registered only for supported one-fit no-inefficiency tests.", call. = FALSE)
+    stop(
+      "Chi-bar-square calibration is registered only for supported one-fit no-inefficiency tests.",
+      call. = FALSE
+    )
   }
   if (!is.null(alternative)) {
     .sfa_diag_pair(object, alternative)
@@ -367,9 +377,12 @@ lrtestSFA <- function(
   b <- a
   mixture <- .sfa_diag_chibar(b)
   if (calibration == "chibar" && !mixture$supported) {
-    stop("Chi-bar-square calibration is not supported: ",
+    stop(
+      "Chi-bar-square calibration is not supported: ",
       paste(mixture$reasons, collapse = " "),
-      " Use 'auto', 'bootstrap' or 'none'.", call. = FALSE)
+      " Use 'auto', 'bootstrap' or 'none'.",
+      call. = FALSE
+    )
   }
   if (calibration == "auto") {
     calibration <- if (mixture$supported) "chibar" else "bootstrap"
@@ -392,11 +405,18 @@ lrtestSFA <- function(
   null <- .sfa_diag_gaussian(a, refine = refine)
   domain <- .sfa_nest_domain(b)
   initialAlternative <- b$mlLoglik
-  refined <- .sfa_diag_refine(b, enabled = refine && domain$passed,
+  refined <- .sfa_diag_refine(
+    b,
+    enabled = refine && domain$passed,
     check = function(f) {
-      if (.sfa_diag_boundary_ok(f, null, accuracyTol)) character() else
+      if (.sfa_diag_boundary_ok(f, null, accuracyTol)) {
+        character()
+      } else {
         "The alternative did not pass the boundary-aware convergence check."
-    }, scope = "Gaussian-boundary LR")
+      }
+    },
+    scope = "Gaussian-boundary LR"
+  )
   b <- refined$fit
   a <- b
   raw <- 2 * (b$mlLoglik - null$logLik)
@@ -404,6 +424,7 @@ lrtestSFA <- function(
   accuracy <- list(
     alternative = .sfa_diag_accuracy(b, checkAccuracy, accuracyTol)
   )
+  domain <- .sfa_likelihood_domain(b)
   reasons <- c(
     domain$reasons,
     if (!null$success) "The Gaussian null did not converge.",
@@ -411,8 +432,14 @@ lrtestSFA <- function(
       "The alternative did not pass the boundary-aware convergence check."
     }
   )
-  seen <- c(initialAlternative, vapply(refined$history$attempts,
-    function(z) z$logLik %||% NA_real_, numeric(1)))
+  seen <- c(
+    initialAlternative,
+    vapply(
+      refined$history$attempts,
+      function(z) z$logLik %||% NA_real_,
+      numeric(1)
+    )
+  )
   if (any(seen > b$mlLoglik + accuracyTol, na.rm = TRUE)) {
     reasons <- c(reasons, "A higher alternative criterion remains unverified.")
   }
@@ -435,8 +462,11 @@ lrtestSFA <- function(
         trial <- .sfa_diag_zero_fit(b, data, control, accuracyTol, refine)
         full <- trial$fit
         g <- trial$null
-        if (!g$success || !.sfa_diag_boundary_ok(full, g, accuracyTol) ||
-          trial$higherUnverified) {
+        if (
+          !g$success ||
+            !.sfa_diag_boundary_ok(full, g, accuracyTol) ||
+            trial$higherUnverified
+        ) {
           .sfa_diag_failure(
             "A simulated Gaussian/frontier comparison did not converge.",
             convergence = full$convergenceDiagnostics,
@@ -500,7 +530,10 @@ lrtestSFA <- function(
     calibration = calibration,
     calibrationRequested = requestedCalibration,
     chiBarSquare = mixture,
-    refinement = list(restricted = null$refinement, alternative = refined$history),
+    refinement = list(
+      restricted = null$refinement,
+      alternative = refined$history
+    ),
     refine = refine,
     bootstrap = boot,
     accuracy = accuracy,
@@ -638,7 +671,10 @@ resettestSFA <- function(
   calibration <- match.arg(calibration)
   .sfa_logical(refine, "refine")
   if (calibration == "chibar") {
-    stop("RESET uses chi-squared or bootstrap calibration; chi-bar-square is not registered for this test.", call. = FALSE)
+    stop(
+      "RESET uses chi-squared or bootstrap calibration; chi-bar-square is not registered for this test.",
+      call. = FALSE
+    )
   }
   if (calibration == "auto") {
     calibration <- "chisq"
@@ -715,8 +751,10 @@ resettestSFA <- function(
           statistic = unname(result$statistic),
           convergence = fit$convergenceDiagnostics,
           accuracy = result$accuracy,
-          refinement = list(restricted = refined$history,
-            comparison = result$refinement)
+          refinement = list(
+            restricted = refined$history,
+            comparison = result$refinement
+          )
         )
       })
     }

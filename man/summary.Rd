@@ -191,6 +191,12 @@ Summarize coefficient estimates, inefficiency moments, model fit and
 estimation diagnostics.
 }
 \details{
+Likelihood-domain status is reported separately from convergence and
+covariance.
+Usable standard errors remain visible when the domain is unverified, with
+a caution rather than automatic suppression.
+See \code{\link{likelihoodDomain}} for the scope of the sufficient check.
+
 Endogenous summaries follow the shared coefficient, shape and diagnostic
 layout.
 \code{grad} and \code{ci} add fitted-score and Wald-interval columns.

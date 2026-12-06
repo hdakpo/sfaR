@@ -2989,6 +2989,7 @@
   })
   out$control <- out$optimizerControl <- control
   out$refitSpec <- .sfa_refit_record(".sfa_lcm_fit", environment())
+  out$likelihoodDomain <- .sfa_likelihood_domain(out)
   out$lcmDiagnostics <- .sfa_lcm_diagnostics(out)
   if (nested) {
     out$nestingDiagnostics <- .sfa_nlc_support(out)

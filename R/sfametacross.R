@@ -220,6 +220,17 @@
 #' Predictions continue to use the fitted finite-noise coefficients, not the
 #' boundary-reference coefficients.
 #'
+#' @section Likelihood domain:
+#' New fits store `likelihoodDomain`, independently of convergence and
+#' covariance.
+#' Use \code{\link{likelihoodDomain}} to recompute the sufficient collapse-path
+#' checks from the recorded bounds and positive-weight fitted design.
+#' Finite estimates and usable standard errors remain available with cautions.
+#' An unverified domain prevents automatic ranking and calibrated LR inference;
+#' Checked bootstrap inference requires the original and accepted refits
+#' to pass.
+#' No variance floor is imposed automatically.
+#'
 #' @return An object of class `sfametacross` with named `groups` of `sfacross`
 #' fits, a separate `meta` result, original aligned `modelData` and `rowIndex`,
 #' resolved controls, convergence diagnostics, and optional bootstrap results.
@@ -413,7 +424,9 @@ sfametacross <- function(
     )
     common <- .sfa_meta_controls(
         .sfa_control_args(c(numerical, list(...)), warn = TRUE),
-        common_allowed, "...")
+        common_allowed,
+        "..."
+    )
     common$control <- .sfa_control_resolve(common$control)
     gc_allowed <- c(
         common_allowed,
@@ -433,7 +446,9 @@ sfametacross <- function(
         all(vapply(groupControl, is.list, logical(1)))
     groupControl <- if (per_group) {
         lapply(groupControl, .sfa_control_args, warn = TRUE)
-    } else .sfa_control_args(groupControl, warn = TRUE)
+    } else {
+        .sfa_control_args(groupControl, warn = TRUE)
+    }
     gc <- if (per_group) {
         .sfa_meta_expand(groupControl, groups, "groupControl")
     } else {
@@ -634,6 +649,7 @@ sfametacross <- function(
         obj$commonControl
     )
     obj$refitSpec$args$metaControl <- mc
+    obj$likelihoodDomain <- .sfa_likelihood_domain(obj)
     obj$inference <- .sfa_meta_bootstrap(obj, inference)
     obj$mlDate <- Sys.time()
     obj

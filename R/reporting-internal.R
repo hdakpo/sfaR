@@ -1704,6 +1704,8 @@
         }
         inference$notes <- unique(c(inference$notes, reasons))
     }
+    object$likelihoodDomain <- .sfa_likelihood_domain(object)
+    domain_caution <- !isTRUE(object$likelihoodDomain$passed)
     integration_caution <- .sfa_order_inference_failed(object)
     if (integration_caution) {
         if (!covariance_only) {
@@ -1724,6 +1726,7 @@
         !isTRUE(object$probitDiagnostics$inference_ready)
     inference_caution <- covariance_only &&
         (convergence_caution ||
+            domain_caution ||
             integration_caution ||
             kkt_caution ||
             first_stage_caution)
@@ -1751,6 +1754,7 @@
     object$parameterBlocks <- .sfa_report_blocks(object, views)
     init_notes <- object$initialization$notes
     object$reportNotes <- unique(c(
+        object$likelihoodDomain$reasons,
         inference$notes,
         object$inferenceNotes,
         if (length(init_notes)) {

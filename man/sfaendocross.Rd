@@ -288,6 +288,19 @@ fitted kernel.
 Fits use \code{endoVersion = 3};
 refit objects created by earlier experimental versions.
 }
+\section{Likelihood domain}{
+
+New fits store \code{likelihoodDomain}, independently of convergence and
+covariance.
+Use \code{\link{likelihoodDomain}} to recompute the sufficient collapse-path
+checks from the recorded bounds and positive-weight fitted design.
+Finite estimates and usable standard errors remain available with cautions.
+An unverified domain prevents automatic ranking and calibrated LR inference;
+Checked bootstrap inference requires the original and accepted refits
+to pass.
+No variance floor is imposed automatically.
+}
+
 \examples{
 \dontrun{
 fit <- sfaendocross(log(output) ~ logK + logL,

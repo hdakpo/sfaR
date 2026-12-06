@@ -283,6 +283,20 @@ branches separately, not status-averaged technology means.
 Unconditional design effects use \code{combine = "prior"}.
 }
 
+\section{Likelihood domain}{
+
+Unrestricted mixtures can have scale-collapse paths with no finite global
+maximum.
+A returned finite fit and its usable standard errors remain available.
+The separate \code{likelihoodDomain} record identifies an unverified domain.
+Use \code{\link{likelihoodDomain}} to assess declared noise bounds for every
+terminal component, including exact-zero branches.
+No noise floor or penalty is imposed automatically.
+Checked bootstrap inference requires protected reference and refit domains;
+see \code{\link{bootstrapSFA}} for exploratory draws and their restrictions.
+A passing domain check does not establish identification or coverage.
+}
+
 \examples{
 \dontrun{
 fit <- sfanlccross(ly ~ lk + ll + yr, data = worldprod,

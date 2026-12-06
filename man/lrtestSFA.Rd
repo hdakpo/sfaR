@@ -116,6 +116,12 @@ All nineteen families support the Gaussian-null comparison, subject to the
 parameter-domain and numerical checks below.
 }
 \details{
+LR calibration and simulated LR/RESET comparisons require the shared
+\code{\link{likelihoodDomain}} check for the reference and refitted models.
+An unverified domain leaves finite local criteria visible but withholds a
+calibrated p-value, even when convergence or accuracy checks are disabled.
+No noise floor or optimizer tolerance is changed automatically.
+
 The statistic is twice the unrestricted minus restricted log likelihood.
 Fits must use identical retained rows, shared data, response expression,
 orientation and response interpretation, with unit weights on every row.

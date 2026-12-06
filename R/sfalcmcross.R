@@ -222,6 +222,17 @@
 #' These diagnostics do not suppress usable covariance-based coefficient
 #' standard errors.
 #'
+#' @section Likelihood domain:
+#' New fits store `likelihoodDomain`, independently of convergence and
+#' covariance.
+#' Use \code{\link{likelihoodDomain}} to recompute the sufficient collapse-path
+#' checks from the recorded bounds and positive-weight fitted design.
+#' Finite estimates and usable standard errors remain available with cautions.
+#' An unverified domain prevents automatic ranking and calibrated LR inference;
+#' Checked bootstrap inference requires the original and accepted refits
+#' to pass.
+#' No variance floor is imposed automatically.
+#'
 #' @return An object with classes `c("sfalcmcross", "sfamixturecross")`,
 #' `lcmVersion = 2`, class metadata and offsets, fitted-scale `mlParam`,
 #' `gradient`, `gradL_OBS`, observed `hessianAD`, covariance, `prior`,
@@ -339,13 +350,21 @@ sfalcmcross <- function(
   control = list(),
   ...
 ) {
-  .sfa_control_bind(control, list(...), environment(), "mixture",
-    print_supplied = !missing(printInfo), lcm = TRUE)
+  .sfa_control_bind(
+    control,
+    list(...),
+    environment(),
+    "mixture",
+    print_supplied = !missing(printInfo),
+    lcm = TRUE
+  )
 
-  .legacyIntegration <- get(".legacyIntegration", environment(),
-                            inherits = FALSE)
-  .sfa_lcm_dispatch(match.call(), parent.frame(),
-    control, .legacyIntegration)
+  .legacyIntegration <- get(
+    ".legacyIntegration",
+    environment(),
+    inherits = FALSE
+  )
+  .sfa_lcm_dispatch(match.call(), parent.frame(), control, .legacyIntegration)
 }
 
 # print for sfalcmcross ----------

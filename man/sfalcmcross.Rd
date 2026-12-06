@@ -312,6 +312,19 @@ These diagnostics do not suppress usable covariance-based coefficient
 standard errors.
 }
 
+\section{Likelihood domain}{
+
+New fits store \code{likelihoodDomain}, independently of convergence and
+covariance.
+Use \code{\link{likelihoodDomain}} to recompute the sufficient collapse-path
+checks from the recorded bounds and positive-weight fitted design.
+Finite estimates and usable standard errors remain available with cautions.
+An unverified domain prevents automatic ranking and calibrated LR inference;
+Checked bootstrap inference requires the original and accepted refits
+to pass.
+No variance floor is imposed automatically.
+}
+
 \section{Integration arguments}{
 
 New calls use \code{intRule}, \code{Nodes}, \code{deAdaptive} and the explicit simulation

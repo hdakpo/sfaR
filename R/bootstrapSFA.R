@@ -1,12 +1,12 @@
 ################################################################################
-#                                                                              
-# R functions for the sfaR package                                             
-#                                                                              
+#
+# R functions for the sfaR package
+#
 ################################################################################
 
 # ------------------------------------------------------------------------------
-# Model: Bootstrap Stochastic Frontiers Analysis Models                        
-# Data: Cross sectional data & Pooled data                                     
+# Model: Bootstrap Stochastic Frontiers Analysis Models
+# Data: Cross sectional data & Pooled data
 # ------------------------------------------------------------------------------
 
 #' Bootstrap fitted cross-sectional stochastic frontiers
@@ -42,10 +42,16 @@
 #' @param progress Emit replication progress through progressr, default `FALSE`.
 #'   Requires the suggested progressr package.
 #'   Worker optimizer output is captured independently of `printInfo`.
-#' @param control Named controls: `requireConvergence=TRUE` and
+#' @param control Named controls: `requireConvergence=TRUE`,
+#'   `requireDomain=TRUE` and
 #'   `maxFailureFraction=.2`.
 #'   Setting `requireConvergence = FALSE` allows exploratory results that have
 #'   not passed the convergence checks.
+#'   This does not bypass the separate likelihood-domain safeguard.
+#'   `requireDomain = FALSE` retains exploratory draws on an unverified domain;
+#'   Such draws cannot supply valid bootstrap covariance or confidence
+#'   intervals.
+#'   See \code{\link{likelihoodDomain}}.
 #'   Unequal positive likelihood weights are unsupported: a sampling design
 #'   must be specified before treating them as bootstrap frequencies.
 #'
@@ -88,6 +94,8 @@
 #' coefficients or cannot be represented under the fitted non-logit membership
 #' link.
 #' Replication failures, warnings and stage messages remain recorded.
+#' Saved domain checks retain minimum floors and observation counts rather than
+#' duplicate full observation vectors for every replication.
 #' `B` counts attempted replications.
 #' Failed replications are recorded and are not replaced by additional draws.
 #'
@@ -189,14 +197,19 @@ bootstrapSFA <- function(
   }
   ctl <- .sfa_endo_controls(
     control,
-    c("requireConvergence", "maxFailureFraction"),
+    c("requireConvergence", "requireDomain", "maxFailureFraction"),
     "control"
   )
   ctl <- utils::modifyList(
-    list(requireConvergence = TRUE, maxFailureFraction = .2),
+    list(
+      requireConvergence = TRUE,
+      requireDomain = TRUE,
+      maxFailureFraction = .2
+    ),
     ctl
   )
   .sfa_logical(ctl$requireConvergence, "requireConvergence")
+  .sfa_logical(ctl$requireDomain, "requireDomain")
   .sfa_number(ctl$maxFailureFraction, "maxFailureFraction", 0, .99)
   w <- .sfa_boot_weights(object)
   data <- object$modelData
@@ -233,6 +246,14 @@ bootstrapSFA <- function(
         "The Huang model has no specified joint simulation model for group frontiers and gaps; ",
         "use a pairs bootstrap."
       ),
+      call. = FALSE
+    )
+  }
+  referenceDomain <- .sfa_likelihood_domain(object)
+  if (ctl$requireDomain && !isTRUE(referenceDomain$passed)) {
+    stop(
+      "The original fit has an unverified likelihood domain: ",
+      paste(referenceDomain$reasons, collapse = " "),
       call. = FALSE
     )
   }
@@ -297,22 +318,60 @@ bootstrapSFA <- function(
         sample_data <- .sfa_parametric_data(portable)[pool, , drop = FALSE]
       }
       fit <- .sfa_refit(portable, sample_data, rep(1, nrow(sample_data)))
-      if (ctl$requireConvergence && !.sfa_boot_checked(fit)) {
-        stop(
-          "The bootstrap fit did not pass the convergence or model-specific checks."
+      domain <- .sfa_likelihood_domain(fit)
+      if (!.sfa_domain_same_constraints(reference, fit)) {
+        domain <- .sfa_domain_record(
+          FALSE,
+          "The bootstrap refit changed the declared parameter domain.",
+          components = list(refit = domain)
         )
       }
-      fit <- .sfa_boot_align(fit, reference, alignmentData)
-      values <- lapply(statistics, function(s) {
-        z <- .sfa_boot_stat(fit, s, evaluation, statControl[[s]] %||% list())
-        keys <- names(template[[s]])
-        if (!all(keys %in% names(z)) || any(!is.finite(z[keys]))) {
-          stop("Statistic dimensions, labels or finite values changed: ", s)
+      if (ctl$requireDomain && !isTRUE(domain$passed)) {
+        list(
+          domain = .sfa_domain_compact(domain),
+          rejected = paste(
+            "The bootstrap fit has an unverified likelihood domain:",
+            paste(domain$reasons, collapse = " ")
+          )
+        )
+      } else if (ctl$requireConvergence && !.sfa_boot_checked(fit)) {
+        list(
+          domain = .sfa_domain_compact(domain),
+          rejected = "The bootstrap fit did not pass the convergence or model-specific checks."
+        )
+      } else {
+        fit <- .sfa_boot_align(fit, reference, alignmentData)
+        domain <- .sfa_domain_combine(list(
+          refit = domain,
+          aligned = .sfa_likelihood_domain(fit)
+        ))
+        if (ctl$requireDomain && !isTRUE(domain$passed)) {
+          list(
+            domain = .sfa_domain_compact(domain),
+            rejected = "Bootstrap class alignment left the declared likelihood domain."
+          )
+        } else {
+          values <- lapply(statistics, function(s) {
+            z <- .sfa_boot_stat(
+              fit,
+              s,
+              evaluation,
+              statControl[[s]] %||% list()
+            )
+            keys <- names(template[[s]])
+            if (!all(keys %in% names(z)) || any(!is.finite(z[keys]))) {
+              stop("Statistic dimensions, labels or finite values changed: ", s)
+            }
+            z[keys]
+          })
+          names(values) <- statistics
+          list(
+            statistics = values,
+            alignment = attr(fit, "bootstrapAlignment"),
+            domain = .sfa_domain_compact(domain)
+          )
         }
-        z[keys]
-      })
-      names(values) <- statistics
-      list(statistics = values, alignment = attr(fit, "bootstrapAlignment"))
+      }
     })
   }
   # Do not let a worker closure capture the original session-bound fit.
@@ -334,6 +393,18 @@ bootstrapSFA <- function(
     parent = asNamespace("sfaR")
   )
   jobs <- .sfa_execute(as.list(seq_len(B)), worker, seed, parallel, progress)
+  for (i in seq_along(jobs)) {
+    if (!is.null(jobs[[i]]$value$rejected)) {
+      jobs[[i]]$error <- jobs[[i]]$value$rejected
+    }
+  }
+  domains <- lapply(jobs, function(z) {
+    z$value$domain %||%
+      .sfa_domain_record(
+        FALSE,
+        "The refit failed before domain assessment completed."
+      )
+  })
   good <- vapply(jobs, function(z) is.null(z$error), logical(1))
   records <- lapply(statistics, function(s) {
     values <- matrix(
@@ -348,7 +419,12 @@ bootstrapSFA <- function(
     list(estimate = template[[s]], draws = values)
   })
   names(records) <- statistics
-  valid <- sum(good) >= 2L && mean(!good) <= ctl$maxFailureFraction
+  domainVerified <- isTRUE(referenceDomain$passed) &&
+    sum(good) >= 2L &&
+    all(vapply(domains[good], function(d) isTRUE(d$passed), logical(1)))
+  valid <- sum(good) >= 2L &&
+    mean(!good) <= ctl$maxFailureFraction &&
+    domainVerified
   boot <- list(
     version = 1L,
     originalRecords = list(
@@ -359,7 +435,12 @@ bootstrapSFA <- function(
     B = B,
     successful = sum(good),
     valid = valid,
-    exploratory = !ctl$requireConvergence,
+    exploratory = !ctl$requireConvergence || !ctl$requireDomain,
+    domainVerified = domainVerified,
+    domainChecks = list(
+      reference = .sfa_domain_compact(referenceDomain),
+      replications = domains
+    ),
     statistics = records,
     draws = records$coefficients$draws,
     covariance = if (valid) {
@@ -370,6 +451,13 @@ bootstrapSFA <- function(
     diagnostics = data.frame(
       replication = seq_len(B),
       success = good,
+      domain_passed = vapply(domains, function(d) isTRUE(d$passed), logical(1)),
+      domain_status = vapply(domains, `[[`, "", "status"),
+      domain_reason = vapply(
+        domains,
+        function(d) paste(d$reasons, collapse = " "),
+        ""
+      ),
       error = vapply(jobs, function(z) z$error %||% "", "")
     ),
     failures = data.frame(
@@ -393,7 +481,7 @@ bootstrapSFA <- function(
   if (!valid) {
     warning(
       paste0(
-        "Bootstrap inference is unavailable because too few replications were accepted or too many failed; ",
+        "Bootstrap inference is unavailable because domain verification failed, too few replications were accepted or too many failed; ",
         "inspect bootstrap$failures."
       ),
       call. = FALSE
@@ -462,6 +550,14 @@ print.sfabootstrap <- function(x, ...) {
     x$bootstrap$B,
     " accepted\n",
     sep = ""
+  )
+  .sfa_report_field(
+    "Bootstrap domain",
+    if (.sfa_boot_domain_valid(x)) {
+      "verified"
+    } else {
+      "unverified; regenerate before requesting bootstrap uncertainty"
+    }
   )
   invisible(x)
 }

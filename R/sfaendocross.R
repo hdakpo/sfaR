@@ -219,6 +219,17 @@
 #' Fits use `endoVersion = 3`;
 #' refit objects created by earlier experimental versions.
 #'
+#' @section Likelihood domain:
+#' New fits store `likelihoodDomain`, independently of convergence and
+#' covariance.
+#' Use \code{\link{likelihoodDomain}} to recompute the sufficient collapse-path
+#' checks from the recorded bounds and positive-weight fitted design.
+#' Finite estimates and usable standard errors remain available with cautions.
+#' An unverified domain prevents automatic ranking and calibrated LR inference;
+#' Checked bootstrap inference requires the original and accepted refits
+#' to pass.
+#' No variance floor is imposed automatically.
+#'
 #' @return An `sfaendocross` object with the full coefficient vector, parameter
 #' index, joint and component criteria, model matrices and fitted
 #' transformation settings, original row indices, integration settings, family/
@@ -285,9 +296,14 @@ sfaendocross <- function(
     printInfo = FALSE,
     ...
 ) {
-  .sfa_control_bind(control, list(...), environment(), "endo",
-    print_supplied = !missing(printInfo))
-  optimizerControl <- control
+    .sfa_control_bind(
+        control,
+        list(...),
+        environment(),
+        "endo",
+        print_supplied = !missing(printInfo)
+    )
+    optimizerControl <- control
 
     cl <- match.call()
     caller <- parent.frame()
@@ -322,7 +338,9 @@ sfaendocross <- function(
     seed <- .sfa_number(seed, "seed", 0, .Machine$integer.max, integer = TRUE)
     .sfa_logical(antithetics, "antithetics")
     control$printInfo <- printInfo
-    if (is.null(control$seed)) control$seed <- seed
+    if (is.null(control$seed)) {
+        control$seed <- seed
+    }
     if (!is.data.frame(data) || !nrow(data) || anyDuplicated(names(data))) {
         stop(
             "'data' must be a nonempty data frame with distinct column names.",
@@ -691,6 +709,7 @@ sfaendocross <- function(
     obj$optimizerControl <- optimizerControl
     obj$printInfo <- printInfo
     obj$refitSpec <- .sfa_refit_record("sfaendocross", environment())
+    obj$likelihoodDomain <- .sfa_likelihood_domain(obj)
     obj$bootstrap <- .sfa_endo_bootstrap(obj, bootstrap)
     obj
 }

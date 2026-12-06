@@ -52,10 +52,16 @@ The function does not change the global future plan.}
 Requires the suggested progressr package.
 Worker optimizer output is captured independently of \code{printInfo}.}
 
-\item{control}{Named controls: \code{requireConvergence=TRUE} and
+\item{control}{Named controls: \code{requireConvergence=TRUE},
+\code{requireDomain=TRUE} and
 \code{maxFailureFraction=.2}.
 Setting \code{requireConvergence = FALSE} allows exploratory results that have
 not passed the convergence checks.
+This does not bypass the separate likelihood-domain safeguard.
+\code{requireDomain = FALSE} retains exploratory draws on an unverified domain;
+Such draws cannot supply valid bootstrap covariance or confidence
+intervals.
+See \code{\link{likelihoodDomain}}.
 Unequal positive likelihood weights are unsupported: a sampling design
 must be specified before treating them as bootstrap frequencies.}
 }
@@ -112,6 +118,8 @@ A replication is rejected if its class relabelling conflicts with shared
 coefficients or cannot be represented under the fitted non-logit membership
 link.
 Replication failures, warnings and stage messages remain recorded.
+Saved domain checks retain minimum floors and observation counts rather than
+duplicate full observation vectors for every replication.
 \code{B} counts attempted replications.
 Failed replications are recorded and are not replaced by additional draws.
 

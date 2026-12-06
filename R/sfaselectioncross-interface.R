@@ -431,7 +431,10 @@ interCheckSelection <- function(formula) {
     stop("At least one exogenous variable is required.", call. = FALSE)
   } else {
     if (attr(terM, "intercept") == 0) {
-      warning("The selection equation is being estimated without an intercept.", call. = FALSE)
+      warning(
+        "The selection equation is being estimated without an intercept.",
+        call. = FALSE
+      )
     }
   }
   return(formula)
@@ -849,9 +852,16 @@ is_prime <- function(prime) {
     }
     info <- c(
       info,
-      list(logt = x, logw = lw, M = M, h = h, n_nodes = length(x),
-        nominal_nodes = 2 * M + 1, requested_nodes = object$Nodes,
-        deAdaptive = object$deAdaptive %||% TRUE)
+      list(
+        logt = x,
+        logw = lw,
+        M = M,
+        h = h,
+        n_nodes = length(x),
+        nominal_nodes = 2 * M + 1,
+        requested_nodes = object$Nodes,
+        deAdaptive = object$deAdaptive %||% TRUE
+      )
     )
   } else if (rule == "gl") {
     alpha <- if (f %in% c("hnormal", "tnormal", "foldednormal")) -.5 else 0
@@ -1098,19 +1108,48 @@ is_prime <- function(prime) {
     ))
   }
   if (b$grid$rule == "de" && identical(object$deAdaptive, FALSE)) {
-    if (phase != "final") return(list(backend = b,
-      accuracy = list(passed = NA, phase = phase, method = "de",
-        fixed = TRUE, checked = FALSE)))
-    candidate <- tryCatch(.sfa_sel_backend(object, p,
-      .sfa_sel_grid(object, "de", b$grid$level + 1L)),
-      error = function(e) NULL)
+    if (phase != "final") {
+      return(list(
+        backend = b,
+        accuracy = list(
+          passed = NA,
+          phase = phase,
+          method = "de",
+          fixed = TRUE,
+          checked = FALSE
+        )
+      ))
+    }
+    candidate <- tryCatch(
+      .sfa_sel_backend(
+        object,
+        p,
+        .sfa_sel_grid(object, "de", b$grid$level + 1L)
+      ),
+      error = function(e) NULL
+    )
     comparison <- if (is.null(candidate)) {
       list(passed = FALSE, error = "The finer DE check could not be built.")
-    } else tryCatch(.sfa_sel_compare(b, candidate, p, object),
-      error = function(e) list(passed = FALSE, error = conditionMessage(e)),
-      finally = candidate$free())
-    return(list(backend = b, accuracy = c(list(phase = phase, method = "de",
-      fixed = TRUE, checked = TRUE, fitted_grid_unchanged = TRUE), comparison)))
+    } else {
+      tryCatch(
+        .sfa_sel_compare(b, candidate, p, object),
+        error = function(e) list(passed = FALSE, error = conditionMessage(e)),
+        finally = candidate$free()
+      )
+    }
+    return(list(
+      backend = b,
+      accuracy = c(
+        list(
+          phase = phase,
+          method = "de",
+          fixed = TRUE,
+          checked = TRUE,
+          fitted_grid_unchanged = TRUE
+        ),
+        comparison
+      )
+    ))
   }
   first <- b$grid$level
   if (b$grid$rule == "sl") {
@@ -1577,8 +1616,13 @@ is_prime <- function(prime) {
     c("auto", "csn", "gl", "gh", "gj", "de", "sl"),
     "intRule"
   )
-  Nodes <- .sfa_number(Nodes, "Nodes", 2,
-    if (identical(tolower(intRule), "de")) 10000 else 512, integer = TRUE)
+  Nodes <- .sfa_number(
+    Nodes,
+    "Nodes",
+    2,
+    if (identical(tolower(intRule), "de")) 10000 else 512,
+    integer = TRUE
+  )
   rule <- .sfa_sel_rule(udist, tolower(intRule))
   simulation <- .sfa_sel_simulation(
     Nsim,
@@ -1958,6 +2002,7 @@ is_prime <- function(prime) {
     M,
     names(prep$data)
   )
+  object$likelihoodDomain <- .sfa_likelihood_domain(object)
   object
 }
 
@@ -2215,6 +2260,7 @@ is_prime <- function(prime) {
   )
   out$ols2stepParam <- out$ols2stepStder <- out$ols2stepSigmasq <- NULL
   class(out) <- c("sfaswitchingcross", "sfaselectioncross")
+  out$likelihoodDomain <- .sfa_likelihood_domain(out)
   out
 }
 
@@ -2310,4 +2356,3 @@ is_prime <- function(prime) {
   }
   invisible(object)
 }
-

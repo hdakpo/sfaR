@@ -938,6 +938,7 @@
     "seed",
     "level",
     "requireConvergence",
+    "requireDomain",
     "maxFailureFraction",
     if (meta) c("method", "summaries")
   )
@@ -951,6 +952,7 @@
     seed = 12345L,
     level = .95,
     requireConvergence = TRUE,
+    requireDomain = TRUE,
     maxFailureFraction = .2,
     method = if (meta) "none" else "bootstrap",
     summaries = FALSE
@@ -958,6 +960,25 @@
   ctl <- utils::modifyList(defaults, ctl)
   if (ctl$method == "none" || ctl$B == 0L) {
     return(list(method = "none", B = 0L, valid = FALSE, control = ctl))
+  }
+  domain <- .sfa_likelihood_domain(object)
+  if (ctl$requireDomain && !isTRUE(domain$passed)) {
+    warning(
+      "Bootstrap skipped because the likelihood domain is unverified: ",
+      paste(domain$reasons, collapse = " "),
+      call. = FALSE
+    )
+    return(list(
+      method = "bootstrap",
+      B = ctl$B,
+      successful = 0L,
+      valid = FALSE,
+      skipped = TRUE,
+      covariance = NULL,
+      control = ctl,
+      domainVerified = FALSE,
+      domainChecks = list(reference = domain)
+    ))
   }
   if (ctl$requireConvergence && !.sfa_boot_checked(object)) {
     warning(
@@ -979,7 +1000,11 @@
     B = ctl$B,
     seed = ctl$seed,
     statistics = c("coefficients", if (meta && ctl$summaries) "efficiencies"),
-    control = ctl[c("requireConvergence", "maxFailureFraction")]
+    control = ctl[c(
+      "requireConvergence",
+      "requireDomain",
+      "maxFailureFraction"
+    )]
   )$bootstrap
   if (meta && ctl$summaries && isTRUE(result$valid)) {
     ref <- .sfa_meta_statistics(object, summaries = TRUE)
@@ -1158,14 +1183,42 @@
   object
 }
 
+# Verify domain records before extracting bootstrap uncertainty ----------
+.sfa_boot_domain_valid <- function(object) {
+  b <- object$bootstrap
+  checks <- b$domainChecks
+  good <- b$diagnostics$success
+  isTRUE(.sfa_likelihood_domain(object)$passed) &&
+    isTRUE(b$domainVerified) &&
+    isTRUE(checks$reference$passed) &&
+    is.numeric(b$B) &&
+    length(b$B) == 1L &&
+    is.finite(b$B) &&
+    b$B >= 2L &&
+    is.logical(good) &&
+    length(good) == b$B &&
+    !anyNA(good) &&
+    length(checks$replications) == b$B &&
+    sum(good) >= 2L &&
+    all(vapply(
+      checks$replications[good],
+      function(d) isTRUE(d$passed),
+      logical(1)
+    ))
+}
+
 # Retrieve a statistic and verify its saved evaluation settings ----------
 .sfa_boot_result <- function(object, statistic, args = list()) {
   b <- object$bootstrap
-  if (!identical(b$version, 1L) || !isTRUE(b$valid)) {
+  if (
+    !identical(b$version, 1L) ||
+      !isTRUE(b$valid) ||
+      !.sfa_boot_domain_valid(object)
+  ) {
     stop(
       paste0(
         "A valid shared bootstrap result is required; ",
-        "inspect bootstrap$failures."
+        "inspect bootstrap$failures and domainChecks or rerun bootstrapSFA()."
       ),
       call. = FALSE
     )

@@ -66,7 +66,11 @@
 #' Errors and warnings are retained in diagnostics.
 #' All attempted families remain visible in the comparison table.
 #' A fit is ranked only if it passes the required convergence and numerical
-#' checks and the selected criterion is available.
+#' checks, the shared likelihood-domain assessment, and availability of the
+#' selected criterion.
+#' A finite criterion remains visible when its domain is unverified, but it
+#' receives no rank.
+#' Inspect \code{\link{likelihoodDomain}} before declaring parameter bounds.
 #' For TIC, its separate `verified` flag must also be `TRUE`.
 #' A finite unverified TIC remains in the table with `TIC_verified = FALSE`
 #' and `TIC_status = "computed_with_caution"`, but receives no TIC rank.
@@ -81,7 +85,9 @@
 #' subsequent coefficient inference does not incorporate family selection.
 #' @return An object of class `sfacrossMany`, containing named `fits`, a
 #' comparison table, per-family diagnostics, retained row indices and controls.
-#' The comparison includes `TIC_verified` and `TIC_status` alongside TIC.
+#' The comparison includes `domain_passed`, `domain_status`, `domain_reason`,
+#' `TIC_verified` and `TIC_status`.
+#' Complete assessments are retained in `domainChecks`.
 #' @seealso \code{\link{sfacross}}, \code{\link{ic}}
 #' @examples
 #' \dontrun{
@@ -299,12 +305,15 @@ sfacrossMany <- function(
         c("AIC", "BIC", "HQIC", "TIC")
       )
       checked <- FALSE
+      domain <- .sfa_domain_record(FALSE, "The fit was unavailable.")
       ticVerified <- FALSE
       ticStatus <- "unavailable"
       ll <- p <- n <- NA_real_
       note <- results[[j]]$error %||% ""
       if (!is.null(f)) {
-        checked <- .sfa_boot_checked(f)
+        readiness <- .sfa_fit_readiness(f)
+        checked <- readiness$checked
+        domain <- readiness$domain
         ll <- f$mlLoglik
         p <- f$nParm
         n <- nobs(f)
@@ -317,9 +326,7 @@ sfacrossMany <- function(
         values[] <- vapply(records, `[[`, numeric(1), "value")
         ticVerified <- isTRUE(records$TIC$verified)
         ticStatus <- records$TIC$status
-        if (!checked) {
-          note <- "Checked convergence or final numerical accuracy was not established."
-        }
+        note <- trimws(paste(note, paste(readiness$reasons, collapse = " ")))
         if (
           !is.finite(values[criterion]) ||
             (criterion == "TIC" && !ticVerified)
@@ -342,7 +349,11 @@ sfacrossMany <- function(
         TIC_verified = ticVerified,
         TIC_status = ticStatus,
         checked = checked,
+        domain_passed = isTRUE(domain$passed),
+        domain_status = domain$status,
+        domain_reason = paste(domain$reasons, collapse = " "),
         eligible = checked &&
+          isTRUE(domain$passed) &&
           is.finite(values[criterion]) &&
           (criterion != "TIC" || ticVerified),
         note = note,
@@ -359,6 +370,13 @@ sfacrossMany <- function(
       fits = fits,
       comparison = table,
       diagnostics = results,
+      domainChecks = lapply(fits, function(f) {
+        if (is.null(f)) {
+          .sfa_domain_record(FALSE, "The fit was unavailable.")
+        } else {
+          .sfa_likelihood_domain(f)
+        }
+      }),
       rowIndex = at,
       criterion = criterion,
       seed = seed,

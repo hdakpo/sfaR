@@ -217,7 +217,7 @@ vcov.sfaendocross <- function(
     "Full two-step stacked-score sandwich"
   }
   if (source == "bootstrap") {
-    if (!isTRUE(object$bootstrap$valid)) {
+    if (!isTRUE(object$bootstrap$valid) || !.sfa_boot_domain_valid(object)) {
       stop(
         "A valid full-pipeline bootstrap covariance is unavailable.",
         call. = FALSE

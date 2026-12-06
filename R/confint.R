@@ -75,7 +75,7 @@ confint.sfaendocross <- function(
   p <- coef(object)
   at <- .sfa_coefficient_selection(parm, names(p))
   if (source == "bootstrap") {
-    if (!isTRUE(object$bootstrap$valid)) {
+    if (!isTRUE(object$bootstrap$valid) || !.sfa_boot_domain_valid(object)) {
       stop("Valid bootstrap intervals are unavailable.", call. = FALSE)
     }
     V <- t(apply(
