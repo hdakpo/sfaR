@@ -57,9 +57,10 @@
 #' @param subset Optional row-selection expression evaluated in `data`.
 #'   Duplicated row indices are rejected.
 #' @param weights Optional nonnegative observation weights, evaluated in `data`.
-#'   Group likelihood weights are scaled within each group when `wscale=TRUE`.
+#'   Group likelihood weights are scaled to the positive-weight count within
+#'   each group when `wscale = TRUE`.
 #'   Battese's objective and Huang's stage use the retained weights, normalized
-#'   to the total retained sample size when `wscale=TRUE`.
+#'   to the pooled positive-weight count when `wscale = TRUE`.
 #' @param wscale Normalize positive weights as in \code{\link{sfacross}}.
 #' @param groupControl Common named list of `sfacross()` controls or a list
 #'   named by all groups.
@@ -556,7 +557,7 @@ sfametacross <- function(
     if (!wscale && !is.finite(sum(w))) {
         stop("The total weight is not finite.", call. = FALSE)
     }
-    fitweights <- if (wscale) w / max(w) / sum(w / max(w)) * length(w) else w
+    fitweights <- if (wscale) .sfa_normalize_weights(w) else w
     fits <- lapply(seq_along(groups), function(g) {
         at <- which(labels == groups[g])
         a <- specs[[g]]

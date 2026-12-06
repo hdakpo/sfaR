@@ -350,8 +350,7 @@
     )
   }
   if (wscale) {
-    weights <- weights / max(weights)
-    weights <- weights / sum(weights) * length(weights)
+    weights <- .sfa_normalize_weights(weights)
   } else if (!is.finite(sum(weights))) {
     stop("The total weight is not finite.", call. = FALSE)
   }
@@ -2024,8 +2023,7 @@ is_prime <- function(prime) {
   w <- p0$weights
   .sfa_logical(args$wscale, "wscale")
   if (args$wscale) {
-    w <- w / max(w)
-    w <- w / sum(w) * length(w)
+    w <- .sfa_normalize_weights(w)
   }
   common_call$weights <- w
   p1 <- make_prep(1L, dat, common_call, args$selectionF, FALSE)

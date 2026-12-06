@@ -79,7 +79,9 @@ defaults to the first frontier formula environment.}
 \item{weights}{Finite nonnegative likelihood weights, applied once after
 mixing.}
 
-\item{wscale}{Normalize retained weights to sum to the retained row count.}
+\item{wscale}{Normalize weights to sum to the positive-weight retained row
+count.
+Zero-weight rows do not change the normalization.}
 
 \item{S}{\code{1} for production/profit or \code{-1} for cost, common to all classes.}
 

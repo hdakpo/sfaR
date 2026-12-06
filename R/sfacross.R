@@ -62,7 +62,9 @@
 #'   Weights multiply the observation log-likelihood contributions and scores.
 #'   `NULL` gives every observation weight one.
 #' @param wscale Logical indicating whether to rescale weights to sum to the
-#'   number of retained rows.
+#'   number of positive-weight retained rows.
+#'   Zero-weight rows remain available for row-aligned output and do not
+#'   change the weight normalization or likelihood curvature.
 #'   The default is `TRUE`.
 #'   With `FALSE`, the supplied weights are used without rescaling.
 #' @param S Frontier orientation: `1` (default) for production or profit, with
@@ -326,7 +328,14 @@
 #' When option `weights` is specified and `wscale = TRUE`, the weights are
 #' scaled as:
 #'
-#' \deqn{w_i^* = n\frac{w_i}{\sum_{j=1}^n w_j}.}
+#' \deqn{w_i^* = n_+\frac{w_i}{\sum_{j=1}^n w_j},\qquad
+#' n_+=\sum_{j=1}^n\mathbf{1}\{w_j>0\}.}
+#'
+#' Here \eqn{n} counts retained rows and \eqn{n_+} counts those with positive
+#' weights.
+#' When all weights are positive, this is the usual normalization to \eqn{n}.
+#' With `wscale = FALSE`, likelihood curvature retains the scale of the
+#' supplied weights.
 #'
 #' Parameter scaling uses the convention
 #'
@@ -1025,11 +1034,7 @@ sfacross <- function(
     )
   }
   if (wscale) {
-    # numerical safeguard against overflow when the weights are very large
-    # Dividing every weight by the same maximum leaves this result unchanged
-    # mathematically
-    w <- w / max(w)
-    w <- w / sum(w) * length(w)
+    w <- .sfa_normalize_weights(w)
   } else if (!is.finite(sum(w))) {
     stop(
       paste0(

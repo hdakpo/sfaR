@@ -151,7 +151,8 @@ transformations require discrete contrasts rather than continuous effects.}
 original input columns;
 \code{"design"} returns the earlier model-matrix-column calculation through
 \code{\link{marginal}}.
-\code{variables} is not used in design mode.}
+In design mode, \code{variables} must be \code{NULL};
+use variable mode to select original covariates.}
 
 \item{type}{\code{NULL} chooses \code{"total"} in variable mode or \code{"frontier"} in
 design mode.

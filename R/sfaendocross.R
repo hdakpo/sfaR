@@ -108,8 +108,9 @@
 #' @param subset Optional selection expression evaluated in `data`.
 #'   Duplicated row indices are rejected.
 #' @param weights Optional nonnegative weights evaluated in `data`.
-#' @param wscale Normalize weights to the retained sample size using
-#'   overflow-safe scaling.
+#' @param wscale Normalize weights to the positive-weight retained sample
+#'   size using overflow-safe scaling.
+#'   Zero-weight rows do not change the normalization.
 #'   The same weights multiply both joint likelihood components.
 #' @param start Optional full named or unnamed parameter vector.
 #'   Named values are aligned to the fitted layout.
@@ -465,7 +466,7 @@ sfaendocross <- function(
             call. = FALSE
         )
     }
-    wfit <- if (wscale) w / max(w) / sum(w / max(w)) * length(w) else w
+    wfit <- if (wscale) .sfa_normalize_weights(w) else w
     if (!wscale && !is.finite(sum(w))) {
         stop("The total weight is not finite.", call. = FALSE)
     }

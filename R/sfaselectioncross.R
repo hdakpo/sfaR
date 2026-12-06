@@ -62,7 +62,11 @@
 #' @param subset,weights Optional subset and nonnegative case weights,
 #'   evaluated in data.
 #'   Both selection groups require positive-weight observations.
-#' @param wscale Normalize weights to sum to retained rows, default `TRUE`.
+#' @param wscale Normalize weights to sum to positive-weight retained rows,
+#'   default `TRUE`.
+#'   The count includes both selection groups;
+#'   switching uses one common normalization for both regimes.
+#'   Zero-weight rows do not change the normalization.
 #' @param S Production/profit orientation `1` or cost orientation `-1`.
 #' @param udist Any of the nineteen distribution names accepted by
 #'   \code{\link{sfacross}}.

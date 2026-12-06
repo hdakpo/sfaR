@@ -4,6 +4,13 @@
 #
 ################################################################################
 
+# Normalize positive weights without changing zero-weight rows ----------
+.sfa_normalize_weights <- function(weights) {
+  n <- sum(weights > 0)
+  weights <- weights / max(weights)
+  weights / sum(weights) * n
+}
+
 # Compute skewness ----------
 skewness <- function(x) {
   n <- length(x)

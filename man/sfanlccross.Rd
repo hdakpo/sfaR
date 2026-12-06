@@ -81,7 +81,9 @@ Does not transform it.}
 Weights must be finite and nonnegative.
 They multiply the log mixture density once, after mixing components.}
 
-\item{wscale}{Normalize retained weights to sum to the retained row count.}
+\item{wscale}{Normalize weights to sum to the positive-weight retained row
+count.
+Zero-weight rows do not change the normalization.}
 
 \item{S}{\code{1} for production/profit or \code{-1} for cost, common to all classes.}
 

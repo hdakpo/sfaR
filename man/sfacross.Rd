@@ -87,7 +87,9 @@ Weights multiply the observation log-likelihood contributions and scores.
 \code{NULL} gives every observation weight one.}
 
 \item{wscale}{Logical indicating whether to rescale weights to sum to the
-number of retained rows.
+number of positive-weight retained rows.
+Zero-weight rows remain available for row-aligned output and do not
+change the weight normalization or likelihood curvature.
 The default is \code{TRUE}.
 With \code{FALSE}, the supplied weights are used without rescaling.}
 
@@ -432,7 +434,14 @@ Setting \eqn{\mu=0} gives the half-normal convolution.
 When option \code{weights} is specified and \code{wscale = TRUE}, the weights are
 scaled as:
 
-\deqn{w_i^* = n\frac{w_i}{\sum_{j=1}^n w_j}.}
+\deqn{w_i^* = n_+\frac{w_i}{\sum_{j=1}^n w_j},\qquad
+n_+=\sum_{j=1}^n\mathbf{1}\{w_j>0\}.}
+
+Here \eqn{n} counts retained rows and \eqn{n_+} counts those with positive
+weights.
+When all weights are positive, this is the usual normalization to \eqn{n}.
+With \code{wscale = FALSE}, likelihood curvature retains the scale of the
+supplied weights.
 
 Parameter scaling uses the convention
 

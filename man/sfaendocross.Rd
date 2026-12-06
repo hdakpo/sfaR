@@ -100,8 +100,9 @@ Duplicated row indices are rejected.}
 
 \item{weights}{Optional nonnegative weights evaluated in \code{data}.}
 
-\item{wscale}{Normalize weights to the retained sample size using
-overflow-safe scaling.
+\item{wscale}{Normalize weights to the positive-weight retained sample
+size using overflow-safe scaling.
+Zero-weight rows do not change the normalization.
 The same weights multiply both joint likelihood components.}
 
 \item{start}{Optional full named or unnamed parameter vector.

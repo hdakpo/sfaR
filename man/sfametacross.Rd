@@ -74,9 +74,10 @@ Log distances remain available otherwise.}
 Duplicated row indices are rejected.}
 
 \item{weights}{Optional nonnegative observation weights, evaluated in \code{data}.
-Group likelihood weights are scaled within each group when \code{wscale=TRUE}.
+Group likelihood weights are scaled to the positive-weight count within
+each group when \code{wscale = TRUE}.
 Battese's objective and Huang's stage use the retained weights, normalized
-to the total retained sample size when \code{wscale=TRUE}.}
+to the pooled positive-weight count when \code{wscale = TRUE}.}
 
 \item{wscale}{Normalize positive weights as in \code{\link{sfacross}}.}
 

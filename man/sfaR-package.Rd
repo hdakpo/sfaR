@@ -9,11 +9,12 @@
 Estimate stochastic frontiers for cross-sectional data and pooled
 observations, with nineteen inefficiency distributions.
 The package includes ordinary frontiers, finite mixtures, sample-selection
-and switching models, endogenous frontiers and known-group metafrontiers.
-The package heavily relies on automatic differentiation for derivatives using
-the \CRANpkg{TMB} package.
-Fifteen potential optimization algorithms can be used for solving for the
-different models.
+and switching models, bounded inefficiency, endogenous frontiers and
+known-group metafrontiers.
+Likelihood and prediction derivatives use automatic differentiation through
+\CRANpkg{TMB} where available.
+Shared optimizer interfaces provide gradient-based and derivative-free
+algorithms.
 }
 \section{Single-frontier models}{
 
@@ -34,10 +35,18 @@ Membership probabilities use a multinomial logit.
 Structured ZISF, MISF, CNSF and GZISF models share selected coefficients or
 add an exact-zero inefficiency component.
 \code{\link{sfanlccross}} nests continuous and exact-zero inefficiency
-branches within two to ten technologies.
+branches within one to ten technologies.
 All of these models inherit from \code{sfamixturecross} and share reporting and
 prediction methods.
 See \code{\link{sfamixturecross}} for the model restrictions and examples.
+}
+
+\section{Bounded inefficiency}{
+
+\code{\link{sfabiecross}} fits a bounded prior by conditioning any of the
+nineteen parent laws on a fixed or covariate-dependent upper bound.
+Bounds, parent-law parameters and reporting targets have distinct meanings;
+see its help page for the identification and inference restrictions.
 }
 
 \section{Endogenous frontiers and metafrontiers}{
@@ -45,7 +54,7 @@ See \code{\link{sfamixturecross}} for the model restrictions and examples.
 \code{\link{sfaendocross}} handles continuous endogenous regressors by joint
 maximum likelihood or two-step control-function estimation.
 \code{\link{sfametacross}} compares observed group technologies using the
-Battese et al. (2004), Huang et al. (2014) or Amsler et al. (20174) approach.
+Battese et al. (2004), Huang et al. (2014) or Amsler et al. (2017) approach.
 Both interfaces allow all nineteen inefficiency distributions, subject to
 their model-specific assumptions.
 }
@@ -66,7 +75,10 @@ simulation settings.
 
 Use \code{\link{summary}} for estimates and diagnostics,
 \code{\link{efficiencies}} for conditional inefficiency predictions, and
-\code{\link{marginal}} or \code{\link{partialEffects}} for covariate effects.
+\code{\link{marginal}} or \code{\link{partialEffects}} for supported
+covariate effects.
+Original-variable partial effects are not currently supplied for selection
+or switching fits.
 \code{\link{bootstrapSFA}} collects sampling uncertainty for coefficients and
 selected fitted quantities.
 For ordinary single frontiers, \code{\link{resettestSFA}} checks added

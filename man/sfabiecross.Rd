@@ -105,7 +105,9 @@ Weights multiply the observation log-likelihood contributions and scores.
 \code{NULL} gives every observation weight one.}
 
 \item{wscale}{Logical indicating whether to rescale weights to sum to the
-number of retained rows.
+number of positive-weight retained rows.
+Zero-weight rows remain available for row-aligned output and do not
+change the weight normalization or likelihood curvature.
 The default is \code{TRUE}.
 With \code{FALSE}, the supplied weights are used without rescaling.}
 

@@ -60,7 +60,9 @@
 #' @param subset Optional row indices or logical expression, evaluated in data.
 #' @param weights Finite nonnegative likelihood weights, applied once after
 #'   mixing.
-#' @param wscale Normalize retained weights to sum to the retained row count.
+#' @param wscale Normalize weights to sum to the positive-weight retained row
+#'   count.
+#'   Zero-weight rows do not change the normalization.
 #' @param S `1` for production/profit or `-1` for cost, common to all classes.
 #' @param udist One distribution replicated across classes, or one name per
 #'   class.

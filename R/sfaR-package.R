@@ -21,7 +21,8 @@
 #' Estimate stochastic frontiers for cross-sectional data and pooled
 #' observations, with nineteen inefficiency distributions.
 #' The package includes ordinary frontiers, finite mixtures, sample-selection
-#' and switching models, endogenous frontiers and known-group metafrontiers.
+#' and switching models, bounded inefficiency, endogenous frontiers and
+#' known-group metafrontiers.
 #' Likelihood and prediction derivatives use automatic differentiation through
 #' \CRANpkg{TMB} where available.
 #' Shared optimizer interfaces provide gradient-based and derivative-free
@@ -80,7 +81,10 @@
 #' @section Post-estimation and comparison:
 #' Use \code{\link{summary}} for estimates and diagnostics,
 #' \code{\link{efficiencies}} for conditional inefficiency predictions, and
-#' \code{\link{marginal}} or \code{\link{partialEffects}} for covariate effects.
+#' \code{\link{marginal}} or \code{\link{partialEffects}} for supported
+#' covariate effects.
+#' Original-variable partial effects are not currently supplied for selection
+#' or switching fits.
 #' \code{\link{bootstrapSFA}} collects sampling uncertainty for coefficients and
 #' selected fitted quantities.
 #' For ordinary single frontiers, \code{\link{resettestSFA}} checks added

@@ -79,7 +79,11 @@ selected equations must be complete.}
 evaluated in data.
 Both selection groups require positive-weight observations.}
 
-\item{wscale}{Normalize weights to sum to retained rows, default \code{TRUE}.}
+\item{wscale}{Normalize weights to sum to positive-weight retained rows,
+default \code{TRUE}.
+The count includes both selection groups;
+switching uses one common normalization for both regimes.
+Zero-weight rows do not change the normalization.}
 
 \item{S}{Production/profit orientation \code{1} or cost orientation \code{-1}.}
 

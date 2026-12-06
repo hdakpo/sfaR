@@ -46,7 +46,8 @@
 #'   original input columns;
 #'   `"design"` returns the earlier model-matrix-column calculation through
 #'   \code{\link{marginal}}.
-#'   `variables` is not used in design mode.
+#'   In design mode, `variables` must be `NULL`;
+#'   use variable mode to select original covariates.
 #' @param type `NULL` chooses `"total"` in variable mode or `"frontier"` in
 #'   design mode.
 #'   `"total"` combines frontier, location, inefficiency scale, and noise
@@ -443,6 +444,15 @@ partialEffects.sfaendocross <- function(
     control <- match.arg(control)
     if (scale == "design") {
         .sfa_endo_unused(...)
+        if (!is.null(variables)) {
+            stop(
+                paste0(
+                    "'variables' selects original covariates; ",
+                    "use scale = 'variable'."
+                ),
+                call. = FALSE
+            )
+        }
         if (combine != "none" || !isTRUE(total)) {
             stop(
                 "Endogenous design effects require combine='none' and total=TRUE.",

@@ -223,8 +223,7 @@
     stop("At least one retained weight must be positive.", call. = FALSE)
   }
   if (wscale) {
-    w <- w / max(w)
-    w <- w / sum(w) * length(w)
+    w <- .sfa_normalize_weights(w)
   } else if (!is.finite(sum(w))) {
     stop("The total weight is not finite.", call. = FALSE)
   }
