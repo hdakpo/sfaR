@@ -36,7 +36,7 @@ inline Rcpp::List finish_rule(std::vector<double> nodes,
   if (nodes.size() != logw.size()) {
     Rcpp::stop("internal error: nodes/logw size mismatch");
   }
-  if (!(cutoff >= 0.0) || !finite(cutoff)) {
+  if (!(cutoff >= 0.0) || !std::isfinite(cutoff)) {
     Rcpp::stop("cutoff must be finite and nonnegative");
   }
 
@@ -226,7 +226,7 @@ Rcpp::List sfa_native::gauss_laguerre_deriv(int n, double alpha) {
 
   validate_n(n);
 
-  if (!(alpha > -1.0) || !finite(alpha)) {
+  if (!(alpha > -1.0) || !std::isfinite(alpha)) {
     Rcpp::stop("alpha must be finite and > -1");
   }
 
@@ -371,7 +371,7 @@ Rcpp::List sfa_native::gauss_laguerre_deriv(int n, double alpha) {
     sum_dp += dp_raw[i];
   }
 
-  if (!(sum_p > 0.0) || !finite(sum_p)) {
+  if (!(sum_p > 0.0) || !std::isfinite(sum_p)) {
     Rcpp::stop("Invalid eigenvector normalization in Laguerre rule.");
   }
 
@@ -626,10 +626,10 @@ Rcpp::List sfa_native::gauss_jacobi_deriv(int n, double alpha, double beta) {
 
   validate_n(n);
 
-  if (!(alpha > -1.0) || !finite(alpha)) {
+  if (!(alpha > -1.0) || !std::isfinite(alpha)) {
     Rcpp::stop("alpha must be finite and > -1");
   }
-  if (!(beta > -1.0) || !finite(beta)) {
+  if (!(beta > -1.0) || !std::isfinite(beta)) {
     Rcpp::stop("beta must be finite and > -1");
   }
 
@@ -688,7 +688,7 @@ Rcpp::List sfa_native::gauss_jacobi_deriv(int n, double alpha, double beta) {
   for (int k = 0; k < n - 1; ++k) {
     const double Ek = B[k];
 
-    if (!(Ek > 0.0) || !finite(Ek)) {
+    if (!(Ek > 0.0) || !std::isfinite(Ek)) {
       Rcpp::stop("Invalid Jacobi off-diagonal in derivative calculation.");
     }
 
@@ -801,7 +801,7 @@ Rcpp::List sfa_native::gauss_jacobi_deriv(int n, double alpha, double beta) {
     sum_dp_db += dp_raw_dbeta[i];
   }
 
-  if (!(sum_p > 0.0) || !finite(sum_p)) {
+  if (!(sum_p > 0.0) || !std::isfinite(sum_p)) {
     Rcpp::stop("Invalid eigenvector normalization in Jacobi rule.");
   }
 
